@@ -420,20 +420,32 @@ export function labelPdf(items, { store = 'DISCOUNT LIQUOR', date = '', title = 
 
 // ---------- finding the items ----------
 // Products whose name matches every word typed (size like "375" narrows). Returns label-ready items.
+// Register names use shorthand, so a typed word also matches its short forms
+const SYNONYMS = {
+  reposado: ['reposado', 'repo', 'rep', 'repasado'], tequila: ['tequila', 'teq'], silver: ['silver', 'slvr'],
+  blanco: ['blanco', 'blnc'], vodka: ['vodka', 'vod', 'vdk'], whiskey: ['whiskey', 'whisky'],
+  grey: ['grey', 'gray'], daniels: ['daniels', 'daniel'], titos: ['titos', 'tito'],
+};
+const SIZE_NUMS = new Set(['50', '100', '200', '375', '700', '750', '1', '1.5', '1.75', '3', '1000', '1750']);
 export async function findLabelItems(db, query, limit = 36) {
   const q = ascii(query).toLowerCase().replace(/'/g, '').replace(/[^a-z0-9.\s]/g, ' ').trim();
   if (!q) return [];
-  const sizeWord = (q.match(/\b(\d+(?:\.\d+)?)\s*(ml|l|oz)?\b/) || [])[0];
-  const words = q.split(/\s+/).filter((w) => w && !/^\d+(\.\d+)?(ml|l|oz)?$/.test(w) && !['ml', 'oz', 'the', 'of', 'label', 'labels', 'for'].includes(w));
+  // a bare number is a size only if it looks like one (1800, 99, 1942 are brand names)
+  const toks0 = q.split(/\s+/).filter(Boolean);
+  const unitSize = (q.match(/\b(\d+(?:\.\d+)?)\s*(?:ml|l|oz)\b/) || [])[1];
+  const sizeWord = unitSize || toks0.find((w) => SIZE_NUMS.has(w));
+  const words = toks0.filter((w) => !/^\d+(\.\d+)?(ml|l|oz)$/.test(w) && w !== sizeWord && !['ml', 'l', 'oz', 'the', 'of', 'label', 'labels', 'for'].includes(w));
   if (!words.length) return [];
-  const where = words.map(() => "lower(replace(name, '''', '')) LIKE ?").join(' AND ');
+  const alts = words.map((w) => SYNONYMS[w] || (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? [w, w.slice(0, -1)] : [w]));
+  const like = "lower(replace(name, '''', '')) LIKE ?";
+  const where = alts.map((a) => '(' + a.map(() => like).join(' OR ') + ')').join(' AND ');
   let rows = (await db.prepare(`SELECT p.*, (SELECT upc FROM product_upcs u WHERE u.product_id = p.id LIMIT 1) AS upc,
       (SELECT MAX(sale_date) FROM sales s WHERE s.product_id = p.id) AS last_sold
-    FROM products p WHERE ${where} AND active = 1 ORDER BY name LIMIT 200`).bind(...words.map((w) => `%${w.replace(/'/g, '')}%`)).all()).results;
+    FROM products p WHERE ${where} AND active = 1 ORDER BY name LIMIT 300`).bind(...alts.flat().map((w) => `%${w}%`)).all()).results;
   // whole words only: "gin" must not match "ginger"; plurals and long prefixes are fine
   const tokens = (name) => ascii(name).toLowerCase().replace(/'/g, '').split(/[^a-z0-9.]+/);
   const hit = (w, toks) => toks.some((t) => t === w || t === w + 's' || (w.length >= 5 && t.startsWith(w)));
-  rows = rows.filter((r) => { const toks = tokens(r.name); return words.every((w) => hit(w, toks)); });
+  rows = rows.filter((r) => { const toks = tokens(r.name); return alts.every((a) => a.some((w) => hit(w, toks))); });
   if (sizeWord) {
     const n = parseFloat(sizeWord);
     const sized = rows.filter((r) => { const s = parseSize(r); return s && parseFloat(s.num) === n; });

@@ -5,6 +5,7 @@ import fs from 'fs';
 import assert from 'assert';
 import { findLabelItems, labelPdf, parseSize, upc12, upcModules, labelDate } from '../src/labels.js';
 import { handleUpdate } from '../src/telegram.js';
+import { parseLine, splitList, getList } from '../src/labellist.js';
 
 let raw;
 if (process.argv[2]) raw = new DatabaseSync(process.argv[2]);
@@ -48,7 +49,7 @@ assert.equal(big.upc, '080432401231');
 const pdf = labelPdf(items.filter((i) => i.price), { date: '11/20/26', title: 'Shelf labels: seagram gin' });
 const txt = new TextDecoder().decode(pdf);
 assert.ok(txt.startsWith('%PDF-1.4') && txt.trimEnd().endsWith('%%EOF'));
-assert.ok(txt.includes(`(${Number(items[0].price).toFixed(2)}) Tj`) && txt.includes('(DISCOUNT LIQUOR) Tj'));
+assert.ok(txt.includes(`(${Number(items.find((i) => i.price).price).toFixed(2)}) Tj`) && txt.includes('(DISCOUNT LIQUOR) Tj'));
 assert.ok(!items.some((i) => /GINGER/.test(i.name)), 'gin does not match ginger');
 const xref = Number(txt.match(/startxref\n(\d+)/)[1]);
 assert.equal(txt.slice(xref, xref + 4), 'xref', 'xref offset is right');
@@ -67,20 +68,54 @@ globalThis.fetch = async (url, opt = {}) => {
 const env = { DB: db, OWNER_CHAT_ID: '100', TELEGRAM_BOT_TOKEN: 'T' };
 const msg = (text) => handleUpdate(env, { message: { message_id: 1, chat: { id: 100, type: 'private' }, text } });
 
+const btn = (data) => handleUpdate(env, { callback_query: { id: 'q', data, message: { message_id: 1, chat: { id: 100 } } } });
+const docs = () => sent.filter((m) => m.method === 'sendDocument').length;
+const lastText = () => sent.findLast((m) => m.method === 'sendMessage')?.body?.text || '';
+
+// reading typed lines
+let pl = parseLine('dj repo 375 29.99');
+assert.equal(pl.q, 'don julio reposado 375'); assert.equal(pl.price, 29.99);
+pl = parseLine("tito's handle x2");
+assert.equal(pl.size, '1.75'); assert.equal(pl.copies, 2); assert.equal(pl.price, null); assert.equal(pl.words, 'titos');
+assert.equal(parseLine('smirnoff 1.75').price, null, '1.75 is a size, not a price');
+assert.equal(parseLine('- patron silver fifth $59.99').size, '750');
+assert.deepEqual(splitList('labels: patron 750, titos 1.75\ndj repo 375 and casa blanco'), ['patron 750', 'titos 1.75', 'dj repo 375', 'casa blanco']);
+
 await msg('🏷 Labels');
-assert.ok(sent.at(-1).body.text.includes('Which items?'));
-await msg('seagram gin');
+assert.ok(lastText().includes('Type your list'));
+// two Seagram gin 750s -> asks which one with buttons
+await msg('seagram gin 750');
+let ask = sent.findLast((m) => m.method === 'sendMessage' && /Which one/.test(m.body.text));
+assert.ok(ask && ask.body.reply_markup.inline_keyboard.length >= 2, 'asks which one');
+await btn('lp:701.0');
+assert.equal((await getList(db)).length, 1);
+assert.ok(lastText().includes('1 of 12'));
+// filling the page prints it by itself, no part pages
+let d0 = docs();
+await msg('seagram extra dry 375 x3\nseagram extra dry 750 at 19.99 x7');
+assert.equal((await getList(db)).length, 11, 'still waiting for a full page');
+assert.equal(docs(), d0);
+await msg('seagram extra dry 375');
+assert.equal(docs(), d0 + 1, 'full page printed');
+assert.equal((await getList(db)).length, 0);
 let doc = sent.findLast((m) => m.method === 'sendDocument');
-assert.ok(doc && doc.file.startsWith('labels_seagram_gin_') && doc.size > 1000, 'PDF sent');
-assert.ok(/label/.test(doc.caption));
-if (!process.argv[2]) {
-  assert.ok(doc.caption.includes('Check these prices'), 'estimated price flagged');
-  assert.ok(doc.caption.includes('no barcode'), 'missing UPC flagged');
-}
-const before = sent.length;
-await msg('labels nothingmatchesthis');
-assert.ok(sent.at(-1).body.text.includes('No items found'));
-await msg('/labels seagram 375');
-assert.ok(sent.slice(before).some((m) => m.method === 'sendDocument'));
+assert.ok(doc.size > 1000 && /12 labels/.test(doc.caption));
+// not found, remove, print a part page on purpose
+await msg('nothingmatchesthis 750');
+assert.ok(sent.some((m) => m.method === 'sendMessage' && /Couldn't find/.test(m.body.text)));
+await msg('seagram extra dry 375, seagram extra dry 750');
+assert.equal((await getList(db)).length, 2);
+await msg('remove seagram 375');
+assert.equal((await getList(db)).length, 1);
+await msg('print');
+assert.equal(docs(), d0 + 2);
+assert.equal((await getList(db)).length, 0);
+// natural sentence outside label mode
+await msg('done');
+await msg('print labels for seagram extra dry 375 x2');
+assert.equal((await getList(db)).length, 2);
+await btn('lb:clear');
+assert.equal((await getList(db)).length, 0);
+doc = sent.findLast((m) => m.method === 'sendDocument');
 console.log(doc.caption);
 console.log('labels tests passed');

@@ -14,10 +14,11 @@ import {
   getDraftPOs,
   addToDraftPO
 } from './db.js';
-import { askAssistant, extractInvoice } from './ai.js';
+import { askAssistant, extractInvoice, parseLabelPhrases } from './ai.js';
 import { decide, runBrain, briefText } from './brain.js';
 import { decideStore } from './signup.js';
 import { labelPdf, findLabelItems, labelDate } from './labels.js';
+import { PER_PAGE, parseLine, splitList, resolveLine, getList, saveList, addToList, savePick, takePick, listItems, pagesLeft } from './labellist.js';
 import { KINDS, linkChat, storeByChat, saveStoreFile, setFileKind, onboarding, checklistText, ensureToken, setupUrl, pctOf } from './intake.js';
 import { stageInvoice, postInvoice, ingestSalesCsv, dateFromFilename } from './ingest.js';
 
@@ -137,13 +138,12 @@ export async function handleUpdate(env, update, ctx) {
     if (tapped) { await setSetting(env.DB, 'tg_waiting', ''); return await openMenu(env, chatId, tapped); }
     // Waiting for typed dates after "Pick dates"
     const waiting = await getSetting(env.DB, 'tg_waiting', '');
-    if (waiting === 'labels' && !text.startsWith('/')) {
-      await setSetting(env.DB, 'tg_waiting', '');
-      if (/^\s*(cancel|stop|no)\s*$/i.test(text)) return send(env, chatId, 'OK, cancelled.');
-      return await sendLabels(env, chatId, text);
-    }
-    const lbl = text.match(/^(?:\/labels?(?:@\w+)?|labels?|tags?)\s+(.+)$/i);
-    if (lbl) return await sendLabels(env, chatId, lbl[1]);
+    // Labels: items typed in chat go on a list; full A4 pages print by themselves (questions still go to the assistant)
+    if (waiting === 'labels' && !text.startsWith('/') && !/\?\s*$/.test(text) &&
+      Date.now() - Number(await getSetting(env.DB, 'tg_label_at', '0')) < 30 * 60 * 1000) return await labelChat(env, chatId, text);
+    const lbl = text.match(/^(?:\/labels?(?:@\w+)?|labels?|tags?)\b[\s:,-]*([\s\S]*)$/i);
+    if (lbl) return await labelChat(env, chatId, lbl[1]);
+    if (/\b(?:print|make|need|add)\b[^.\n?]{0,25}\b(?:labels?|tags?)\b/i.test(text) && !/\?\s*$/.test(text)) return await labelChat(env, chatId, text);
     if (waiting && !text.startsWith('/')) {
       const range = parseRange(text);
       if (range) { await setSetting(env.DB, 'tg_waiting', ''); return await showRange(env, chatId, waiting, range[0], range[1]); }
@@ -195,7 +195,7 @@ async function onCommand(env, chatId, text) {
     await tg(env, 'setMyCommands', { commands: COMMAND_LIST }).catch(() => {});
     return send(env, chatId, HELP, MENU_MARKUP);
   }
-  if (cmd === '/labels' || cmd === '/label') return arg ? sendLabels(env, chatId, arg) : openMenu(env, chatId, 'labels');
+  if (cmd === '/labels' || cmd === '/label') return arg ? labelChat(env, chatId, arg) : openMenu(env, chatId, 'labels');
   if (cmd === '/dashboard') return send(env, chatId, `Dashboard: ${env.PUBLIC_URL || '(set PUBLIC_URL)'}/`);
 
   if (cmd === '/stock') {
@@ -466,7 +466,10 @@ async function openMenu(env, chatId, which) {
   const db = env.DB;
   if (which === 'labels') {
     await setSetting(db, 'tg_waiting', 'labels');
-    return send(env, chatId, '🏷 <b>Shelf labels</b>\nWhich items? Type a brand or product, like <i>seagram gin</i> or <i>hennessy</i>.\nAdd a size to narrow it: <i>hennessy 375</i>.');
+    await setSetting(db, 'tg_label_at', String(Date.now()));
+    const n = (await getList(db)).length;
+    return send(env, chatId, '🏷 <b>Shelf labels</b>\nType your list in chat, one item per line or with commas. Add a size and a price if you like:\n<i>patron silver 750\ndj repo 375 29.99\ntitos handle x2</i>\n\nI print a full page each time the list reaches 12, so no paper is wasted. Say <b>print</b> to print a part page.' +
+      (n ? `\n\n📋 ${n} label${n > 1 ? 's' : ''} already on the list.` : ''), n ? listButtons(n) : undefined);
   }
   if (which === 'dashboard') return send(env, chatId, `🖥 Your dashboard: ${env.PUBLIC_URL || ''}/`);
   if (which === 'sales') return send(env, chatId, '📊 <b>Sales for…</b>', kb([
@@ -619,6 +622,23 @@ async function onButton(env, q) {
     catch (e) { return send(env, chatId, '⚠️ ' + esc(e.message || e)); }
   }
 
+  if (act === 'lb' && id !== 'all') {
+    if (id === 'print') return printList(env, chatId, { force: true });
+    if (id === 'show') return showList(env, chatId);
+    if (id === 'clear') { await saveList(env.DB, []); return send(env, chatId, '🗑 Label list cleared.'); }
+    return;
+  }
+  if (act === 'lp' || act === 'la') {
+    let adds = [];
+    if (act === 'lp') { const [pid, cents] = id.split('.'); adds = [{ id: Number(pid), price: Number(cents) > 0 ? Number(cents) / 100 : null }]; }
+    else { const pick = await takePick(env.DB, id); if (!pick) return send(env, chatId, 'That choice expired. Type the item again.'); adds = pick.ids.map((x) => ({ id: x, price: pick.price })); }
+    const list = await getList(env.DB);
+    for (const a of adds) list.push(a);
+    await saveList(env.DB, list);
+    const got = await listItems(env.DB, adds);
+    await send(env, chatId, `➕ ${got.map((i) => `${esc(i.raw)} $${Number(i.price).toFixed(2)}`).join('\n➕ ')}`);
+    return afterAdd(env, chatId);
+  }
   if (act === 'lb') {
     const query = await getSetting(env.DB, 'tg_label_q', '');
     if (!query) return send(env, chatId, 'Type the items again: tap 🏷 Labels.');
@@ -815,3 +835,139 @@ export async function sendLabels(env, chatId, query, { all = false } = {}) {
   if (!r?.ok) return send(env, chatId, '⚠️ Couldn’t send the label PDF: ' + esc(r?.description || 'unknown error'));
   return r;
 }
+
+// ---------- label list (typed in chat, printed in full pages) ----------
+function listButtons(n) {
+  return kb([[b(`🖨 Print now (${n})`, 'lb:print'), b('📋 Show list', 'lb:show'), b('🗑 Clear', 'lb:clear')]]);
+}
+const priceTxt = (i) => `$${Number(i.price).toFixed(2)}`;
+const sizeTxt = (i) => (i.size ? ` ${i.size.num}${i.size.unit === 'ML' ? 'ml' : i.size.unit}` : '');
+
+export async function labelChat(env, chatId, text) {
+  const db = env.DB;
+  await setSetting(db, 'tg_waiting', 'labels');
+  await setSetting(db, 'tg_label_at', String(Date.now()));
+  const t = String(text || '').trim().toLowerCase().replace(/[.!]+$/, '');
+  if (!t) return openMenu(env, chatId, 'labels');
+  if (/^(?:print|print (?:it|now|them|all|the list|labels|the labels)|go|send(?: it)?|ok print)$/.test(t)) return printList(env, chatId, { force: true });
+  if (/^(?:clear|reset|empty|start over)(?: (?:the )?list)?$/.test(t)) { await saveList(db, []); return send(env, chatId, '🗑 Label list cleared. Type new items any time.'); }
+  if (/^(?:show|list|show (?:the |my )?list|what(?:s| is) on (?:the |my )?list)$/.test(t)) return showList(env, chatId);
+  if (/^(?:cancel|stop|done|exit|no|thanks|thank you)$/.test(t)) {
+    await setSetting(db, 'tg_waiting', '');
+    const n = (await getList(db)).length;
+    return send(env, chatId, n ? `OK. ${n} label${n > 1 ? 's' : ''} stay on the list for next time.` : 'OK.');
+  }
+  const rm = t.match(/^(?:remove|delete|take off|take out|drop)\s+(.+)$/);
+  if (rm) return removeFromList(env, chatId, rm[1]);
+
+  const pieces = splitList(text).slice(0, 40);
+  if (!pieces.length) return send(env, chatId, 'Type the items, like <i>patron silver 750, titos 1.75</i>.');
+  await tg(env, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
+  let lines = pieces.map(parseLine);
+  let results = [];
+  for (const l of lines) results.push(await resolveLine(db, l));
+  // Pieces we couldn't read: let the AI expand abbreviations / fix spelling, then try again
+  const missed = lines.filter((l, k) => results[k].status === 'none');
+  if (missed.length && env.GEMINI_API_KEY && env.GEMINI_MODEL) {
+    try {
+      const ai = await parseLabelPhrases(env, missed.map((l) => l.text));
+      const keep = lines.map((l, k) => [l, results[k]]).filter(([, r]) => r.status !== 'none');
+      const again = ai.map((a) => {
+        const l = parseLine(`${a.item || ''} ${a.size || ''}`);
+        return { ...l, text: `${a.item || ''} ${a.size || ''}`.trim(), price: a.price > 0 ? Number(a.price) : null, copies: Math.min(Math.max(Number(a.copies) || 1, 1), 9) };
+      });
+      const stillMissed = missed.filter((m) => !ai.length);
+      const againRes = [];
+      for (const l of again) againRes.push(await resolveLine(db, l));
+      lines = [...keep.map((x) => x[0]), ...again, ...stillMissed];
+      results = [...keep.map((x) => x[1]), ...againRes, ...stillMissed.map(() => ({ status: 'none' }))];
+    } catch (e) { console.error('label AI parse failed', e); }
+  }
+
+  const list = await getList(db);
+  const added = [], picks = [], none = [];
+  lines.forEach((l, k) => {
+    const r = results[k];
+    if (r.status === 'ok') { addToList(list, r.item, l.price, l.copies); added.push({ i: r.item, l }); }
+    else if (r.status === 'pick') picks.push({ l, items: r.items });
+    else none.push(l.text);
+  });
+  await saveList(db, list);
+
+  const out = [];
+  if (added.length) out.push(`🏷 <b>Added ${added.reduce((a, x) => a + x.l.copies, 0)}</b>`,
+    ...added.map(({ i, l }) => `• ${esc(i.raw)} · <b>${l.price ? '$' + l.price.toFixed(2) : priceTxt(i)}</b>${l.copies > 1 ? ` ×${l.copies}` : ''}` +
+      (l.price && i.price && Math.abs(l.price - i.price) > 0.009 ? ` <i>(Qilbo has ${priceTxt(i)})</i>` : '')));
+  if (none.length) out.push(`❌ Couldn't find: ${none.map(esc).join('; ')}. Try other words or add the size.`);
+  if (out.length) await send(env, chatId, out.join('\n'));
+
+  for (const { l, items } of picks.slice(0, 6)) {
+    const cents = l.price ? Math.round(l.price * 100) : 0;
+    const shown = items.slice(0, 8);
+    const rows = shown.map((i) => [b(`${String(i.raw).slice(0, 34)} ${l.price ? '$' + l.price.toFixed(2) : priceTxt(i)}`, `lp:${i.id}.${cents}`)]);
+    if (items.length > 1 && items.length <= 12) rows.push([b(`➕ Add all ${items.length}`, `la:${await savePick(db, items.map((i) => i.id), l.price)}`)]);
+    await send(env, chatId, `❓ Which one for "<b>${esc(l.text)}</b>"?${items.length > 8 ? ` (${items.length} match, first 8 shown; add a size to narrow)` : ''}`, kb(rows));
+  }
+  if (picks.length > 6) await send(env, chatId, `…and ${picks.length - 6} more need a size. Type them again with the size, like <i>${esc(picks[6].l.text)} 750</i>.`);
+  return afterAdd(env, chatId);
+}
+
+// After adding: print every full page; say how many more fill the next one
+async function afterAdd(env, chatId) {
+  const list = await getList(env.DB);
+  if (list.length >= PER_PAGE) await printList(env, chatId, { force: false });
+  const n = (await getList(env.DB)).length;
+  if (!n) return;
+  return send(env, chatId, `📋 <b>${n} of ${PER_PAGE}</b> on the next page. ${pagesLeft(n)} more fill${pagesLeft(n) === 1 ? 's' : ''} it, or print now.`, listButtons(n));
+}
+
+async function printList(env, chatId, { force }) {
+  const db = env.DB;
+  const list = await getList(db);
+  if (!list.length) return send(env, chatId, '📋 The label list is empty. Type some items first.');
+  const n = force ? list.length : Math.floor(list.length / PER_PAGE) * PER_PAGE;
+  if (!n) return;
+  const take = list.slice(0, n);
+  const items = (await listItems(db, take)).filter((i) => i.price != null && Number(i.price) > 0);
+  if (!items.length) { await saveList(db, list.slice(n)); return send(env, chatId, 'None of those items has a price yet. Type the price with the item, like <i>titos 750 23.99</i>.'); }
+  await tg(env, 'sendChatAction', { chat_id: chatId, action: 'upload_document' }).catch(() => {});
+  const today = todayLocal();
+  const pages = Math.ceil(items.length / PER_PAGE);
+  const pdf = labelPdf(items, { date: labelDate(today), title: `Shelf labels ${today}` });
+  const lines = [`🏷 <b>${items.length} label${items.length > 1 ? 's' : ''}</b> · ${pages} A4 page${pages > 1 ? 's' : ''}${items.length % PER_PAGE ? ` (last page has ${PER_PAGE - (items.length % PER_PAGE)} empty spots)` : ''}`,
+    'Print at 100% (“Actual size”), then cut on the marks.'];
+  const stale = addDays(today, -21);
+  const guessed = items.filter((i) => i.priceSource === 'estimated' || (i.priceSource === 'register' && (!i.lastSold || i.lastSold < stale)));
+  if (guessed.length) lines.push(`⚠️ Check these prices with your register first: ${[...new Map(guessed.map((i) => [i.id, i])).values()].slice(0, 10).map((i) => `${esc(i.raw)} ${priceTxt(i)}`).join('; ')}`);
+  const noUpc = items.filter((i) => !i.upc).length;
+  if (noUpc) lines.push(`${noUpc} label${noUpc > 1 ? 's have' : ' has'} no barcode (no UPC on file yet).`);
+  const r = await sendDocument(env, chatId, pdf, `labels_${today}_${Date.now().toString(36).slice(-4)}.pdf`, lines.join('\n').slice(0, 1000));
+  if (!r?.ok) return send(env, chatId, '⚠️ Couldn’t send the label PDF: ' + esc(r?.description || 'unknown error'));
+  await saveList(db, list.slice(n));
+  return r;
+}
+
+async function showList(env, chatId) {
+  const list = await getList(env.DB);
+  if (!list.length) return send(env, chatId, '📋 The label list is empty. Type some items to add them.');
+  const items = await listItems(env.DB, list);
+  const counts = new Map();
+  for (const i of items) { const k = `${i.id}|${i.price}`; counts.set(k, { i, n: (counts.get(k)?.n || 0) + 1 }); }
+  const rows = [...counts.values()].map(({ i, n }) => `• ${esc(i.raw)} · ${priceTxt(i)}${n > 1 ? ` ×${n}` : ''}`);
+  return send(env, chatId, `📋 <b>Label list: ${list.length}</b> (${pagesLeft(list.length)} more fill the page)\n${rows.join('\n')}\n\nSay <i>remove patron</i> to take one off.`, listButtons(list.length));
+}
+
+async function removeFromList(env, chatId, what) {
+  const list = await getList(env.DB);
+  const items = await listItems(env.DB, list);
+  const l = parseLine(what);
+  const words = l.words.split(/\s+/).filter(Boolean);
+  const hit = (i) => words.every((w) => String(i.raw).toLowerCase().replace(/'/g, '').includes(w)) && (!l.size || parseFloat(i.size?.num) === parseFloat(l.size));
+  const gone = items.filter(hit);
+  if (!gone.length) return send(env, chatId, `Nothing on the list matches "${esc(what)}".`);
+  const ids = new Set(gone.map((i) => i.id));
+  const left = list.filter((e) => !ids.has(e.id));
+  await saveList(env.DB, left);
+  return send(env, chatId, `➖ Removed ${list.length - left.length}: ${[...new Set(gone.map((i) => esc(i.raw)))].join('; ')}\n📋 ${left.length} left on the list.`, left.length ? listButtons(left.length) : undefined);
+}
+

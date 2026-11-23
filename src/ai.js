@@ -259,3 +259,35 @@ function toBase64(bytes) {
   for (let i = 0; i < u8.length; i += CH) s += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
   return btoa(s);
 }
+
+// ---------------- Shelf-label requests typed in chat ----------------
+// Phrases the simple reader couldn't match -> clean product searches (abbreviations expanded, typos fixed)
+const LABEL_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      item: { type: 'STRING', description: 'brand and product words only, as on a register, e.g. "Don Julio Reposado"' },
+      size: { type: 'STRING', description: '750ml, 375ml, 1.75L, 1L, 200ml, 100ml or 50ml; empty if not said' },
+      price: { type: 'NUMBER', description: 'only if a price was typed' },
+      copies: { type: 'INTEGER', description: 'how many of this label, default 1' }
+    },
+    required: ['item']
+  }
+};
+
+export async function parseLabelPhrases(env, phrases) {
+  const prompt = `A liquor store owner (Discount Liquor, Florida) typed these phrases asking for shelf price labels.
+Turn them into product searches, one object per product (a phrase may name several products; skip anything that is not a product).
+Expand abbreviations and fix spelling: DJ=Don Julio, NA=New Amsterdam, repo=Reposado, GG=Grey Goose, JD=Jack Daniels, JW=Johnnie Walker, Henny=Hennessy, Crown=Crown Royal, Casa=Casamigos, Capt=Captain Morgan, Titos=Tito's.
+Sizes: handle/half gallon=1.75L, fifth=750ml, pint=375ml, half pint=200ml, mini/nip/shooter=50ml. "big" alone is not a size; leave size empty when not sure.
+Phrases:
+${phrases.map((p, i) => `${i + 1}. ${p}`).join('\n')}`;
+  const r = await gemini(env, {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: LABEL_SCHEMA },
+  });
+  const text = r.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '[]';
+  const out = JSON.parse(text);
+  return Array.isArray(out) ? out.slice(0, 40) : [];
+}
