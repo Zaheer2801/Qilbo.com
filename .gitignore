@@ -21,3 +21,6 @@ test_files/
 
 test/.intake_page.html
 test/.labels_sample.pdf
+
+# invoice data stays on your computer (this repo is public)
+migrate/invoices/

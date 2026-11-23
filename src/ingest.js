@@ -335,6 +335,8 @@ export function matchLine(m, l, distributor) {
     const id = m.code.get(String(l.item_code));
     if (id) return { id, how: 'item code' };
   }
+  // exact: the sender knows barcode/item code are the only safe match (no guessing by name)
+  if (l.exact) return { id: null, how: 'new' };
   const p = fuzzyMatch(m.products, `${l.description || ''} ${l.size || ''}`);
   return p ? { id: p.id, how: 'name' } : { id: null, how: 'new' };
 }
@@ -468,9 +470,16 @@ export async function postInvoice(db, invoiceId) {
     stmts.push(db.prepare('UPDATE invoice_lines SET product_id=? WHERE id=?').bind(l.product_id, l.id));
     if (l.upc) stmts.push(db.prepare('INSERT OR IGNORE INTO product_upcs(upc,product_id) VALUES(?,?)').bind(l.upc, l.product_id));
     if (l.item_code) stmts.push(db.prepare('INSERT OR IGNORE INTO product_codes(distributor,code,product_id) VALUES(?,?,?)').bind(inv.distributor, l.item_code, l.product_id));
+    // Only take this cost if no newer posted invoice already set one (back-filling old invoices must not overwrite today's cost)
     stmts.push(db.prepare(`
-      UPDATE products SET cost=COALESCE(?,cost), distributor=COALESCE(distributor,?), case_size=COALESCE(case_size,?) WHERE id=?
-    `).bind(l.unit_cost, inv.distributor, l.cases ? Math.round(l.bottles / l.cases) : null, l.product_id));
+      UPDATE products SET
+        cost = CASE WHEN EXISTS (
+            SELECT 1 FROM invoice_lines l2 JOIN invoices i2 ON i2.id = l2.invoice_id
+            WHERE l2.product_id = ? AND i2.status = 'posted' AND i2.id <> ? AND i2.invoice_date > COALESCE(?, '')
+          ) THEN cost ELSE COALESCE(?, cost) END,
+        distributor = COALESCE(distributor, ?), case_size = COALESCE(case_size, ?)
+      WHERE id = ?
+    `).bind(l.product_id, invoiceId, inv.invoice_date, l.unit_cost, inv.distributor, l.cases ? Math.round(l.bottles / l.cases) : null, l.product_id));
   }
   stmts.push(db.prepare("UPDATE invoices SET status='posted' WHERE id=?").bind(invoiceId));
   await db.batch(stmts);
