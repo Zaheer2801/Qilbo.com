@@ -18,6 +18,7 @@ import { askAssistant, extractInvoice, parseLabelPhrases } from './ai.js';
 import { decide, runBrain, briefText } from './brain.js';
 import { decideStore } from './signup.js';
 import { labelPdf, findLabelItems, labelDate } from './labels.js';
+import { checkPrices, alertText, alertButtons, decideAlert } from './pricewatch.js';
 import { PER_PAGE, parseLine, splitList, resolveLine, getList, saveList, addToList, savePick, takePick, listItems, pagesLeft } from './labellist.js';
 import { KINDS, linkChat, storeByChat, saveStoreFile, setFileKind, onboarding, checklistText, ensureToken, setupUrl, pctOf } from './intake.js';
 import { stageInvoice, postInvoice, ingestSalesCsv, dateFromFilename } from './ingest.js';
@@ -93,6 +94,7 @@ Tap a button below, or just type like you'd text a person:
 const COMMAND_LIST = [
   { command: 'menu', description: 'Show the buttons' },
   { command: 'brain', description: 'What to fix today' },
+  { command: 'pricecheck', description: 'Prices changed at the register yesterday' },
   { command: 'sales', description: "Yesterday's sales" },
   { command: 'low', description: 'Running low' },
   { command: 'labels', description: 'Shelf labels, e.g. /labels seagram gin' }
@@ -196,6 +198,11 @@ async function onCommand(env, chatId, text) {
     return send(env, chatId, HELP, MENU_MARKUP);
   }
   if (cmd === '/labels' || cmd === '/label') return arg ? labelChat(env, chatId, arg) : openMenu(env, chatId, 'labels');
+  if (cmd === '/pricecheck' || cmd === '/prices') {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(arg) ? arg : addDays(todayLocal(), -1);
+    const n = await sendPriceAlerts(env, chatId, day);
+    return n ? undefined : send(env, chatId, `💲 No price changes at the register on ${day}. 👍`);
+  }
   if (cmd === '/dashboard') return send(env, chatId, `Dashboard: ${env.PUBLIC_URL || '(set PUBLIC_URL)'}/`);
 
   if (cmd === '/stock') {
@@ -645,6 +652,13 @@ async function onButton(env, q) {
     return sendLabels(env, chatId, query, { all: true });
   }
 
+  if (act === 'pk' || act === 'pb' || act === 'pq') {
+    const r = await decideAlert(env.DB, Number(id), act === 'pk' ? 'keep' : act === 'pb' ? 'back' : 'ask');
+    if (r.label) { const list = await getList(env.DB); list.push(r.label); await saveList(env.DB, list); }
+    await send(env, chatId, r.text);
+    if (r.forward) await send(env, chatId, esc(r.forward));
+    return;
+  }
   if (act === 'post') {
     const r = await postInvoice(env.DB, Number(id));
     await tg(env, 'editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } });
@@ -969,5 +983,17 @@ async function removeFromList(env, chatId, what) {
   const left = list.filter((e) => !ids.has(e.id));
   await saveList(env.DB, left);
   return send(env, chatId, `➖ Removed ${list.length - left.length}: ${[...new Set(gone.map((i) => esc(i.raw)))].join('; ')}\n📋 ${left.length} left on the list.`, left.length ? listButtons(left.length) : undefined);
+}
+
+// ---------- price watch: register rang a different price than approved ----------
+export async function sendPriceAlerts(env, chatId, day) {
+  const alerts = await checkPrices(env.DB, day);
+  if (!alerts.length) return 0;
+  alerts.sort((a, b) => Math.abs(b.rang - b.approved) * b.qty - Math.abs(a.rang - a.approved) * a.qty);
+  for (let k = 0; k < alerts.length; k += 15) {
+    const part = alerts.slice(k, k + 15);
+    await send(env, chatId, alertText(day, part).replace(/^(\d+)\./gm, (m, n) => `${Number(n) + k}.`), kb(alertButtons(part).map((row, i) => row.map((x, j) => (j === 0 ? { ...x, text: x.text.replace(/^✅ \d+/, `✅ ${k + i + 1}`) } : x)))));
+  }
+  return alerts.length;
 }
 

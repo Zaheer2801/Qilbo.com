@@ -2,7 +2,7 @@
 import { runBrain, listFindings, findingsSummary, decide, briefText } from './brain.js';
 import { joinPage, saveSignup, signupAlert, listStores, decideStore } from './signup.js';
 import { storeByToken, storeByCode, saveStoreFile, onboarding, recentFiles, intakePage, pctOf, storeEmail, ensureToken, setupUrl, KINDS } from './intake.js';
-import { botUsername } from './telegram.js';
+import { botUsername, sendPriceAlerts } from './telegram.js';
 import {
   inventory,
   salesSummary,
@@ -13,6 +13,7 @@ import {
   todayLocal,
   addDays,
   setSetting,
+  getSetting,
   distributorOrderSuggestions,
   stockFor,
   getDraftPOs,
@@ -317,6 +318,19 @@ export default {
 
     const today = todayLocal();
     const yesterday = addDays(today, -1);
+
+    // Price watch: once yesterday's sales are in (9:45 AM or the first hour after), flag prices changed at the register
+    if (localMinute >= 40 && localMinute <= 50 && localHour >= 9) {
+      ctx.waitUntil((async () => {
+        try {
+          if ((await getSetting(env.DB, 'price_watch_day', '')) === yesterday) return;
+          const has = await env.DB.prepare('SELECT 1 FROM sales WHERE sale_date = ? LIMIT 1').bind(yesterday).first();
+          if (!has) return;
+          await setSetting(env.DB, 'price_watch_day', yesterday);
+          await sendPriceAlerts(env, env.OWNER_CHAT_ID, yesterday);
+        } catch (err) { console.error('price watch failed', err); }
+      })());
+    }
 
     // 1. Monday 9:30 AM Weekly Report (triggered at :30 on Mondays)
     if (localWeekday === 'Mon' && localHour === 9 && localMinute >= 25 && localMinute <= 35) {
