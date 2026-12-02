@@ -78,6 +78,10 @@ export type StoreSignup = {
     steps: { key: string; title: string; detail: string; done: boolean; progress?: number }[];
     counts: { items: number; sales: number; sales_days: number; invoice: number; deals: number; other: number } };
   files?: { id: number; kind: string; file_name: string; source: string; report_date: string | null; created_at: string }[];
+  // Stores that signed up in the app (/start): their answers to the setup questions
+  source?: string | null; onboarded_at?: string | null;
+  answers?: import("../store/api").Answers | null;
+  gmail?: { account: string; status: string; last_sync: string | null } | null;
 };
 
 export const api = {

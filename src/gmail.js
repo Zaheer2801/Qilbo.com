@@ -1,0 +1,153 @@
+// "Connect Gmail": a store lets Qilbo read the invoice and sales-report emails in its Gmail (read-only).
+// Google sign-in (OAuth) gives a refresh token, kept encrypted in store_connections. Every hour Qilbo looks for new
+// emails with attachments that look like invoices or sales reports (or come from the senders the owner named during
+// onboarding) and files each attachment once, exactly like an upload.
+// Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (a Google Cloud OAuth app). Without them, stores use their
+// forwarding address instead.
+import { saveStoreFile, guessKind } from './intake.js';
+import { processStoreFile, afterFile } from './storeproc.js';
+
+const enc = new TextEncoder(), dec = new TextDecoder();
+const SCOPE = 'openid email https://www.googleapis.com/auth/gmail.readonly';
+const b64u = (u8) => btoa(String.fromCharCode(...u8)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+export const gmailReady = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+const secretOf = (env) => env.TOKEN_KEY || env.SESSION_SECRET || `${env.DASHBOARD_PASSWORD || ''}|${env.INGEST_KEY || ''}|qilbo-store`;
+const redirectUri = (env, origin) => env.GOOGLE_REDIRECT_URI || `${origin}/api/store/gmail/callback`;
+
+async function hmac(env, data) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secretOf(env) + '|gmail-state'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64u(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(data))));
+}
+async function aesKey(env) {
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode(secretOf(env) + '|token-key'));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+export async function seal(env, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(env), enc.encode(text)));
+  return b64u(iv) + '.' + b64u(ct);
+}
+export async function unseal(env, sealed) {
+  const [iv, ct] = String(sealed || '').split('.');
+  return dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(iv) }, await aesKey(env), unb64u(ct)));
+}
+
+// Step 1: send the owner to Google. The state carries the store, an expiry and where to come back, signed.
+export async function gmailStartUrl(env, user, origin, back = 'app', hint = '') {
+  if (!gmailReady(env)) return { ok: false, error: 'Gmail connect is not set up yet. Use your forwarding address for now.' };
+  const v = `${user.store_id}.${Date.now() + 15 * 60e3}.${back}`;
+  const state = `${v}.${await hmac(env, v)}`;
+  const q = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, origin), response_type: 'code', scope: SCOPE,
+    access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
+  });
+  if (hint) q.set('login_hint', hint);
+  return { ok: true, url: 'https://accounts.google.com/o/oauth2/v2/auth?' + q };
+}
+
+// Step 2: Google sends the owner back with a code; swap it for tokens and keep the refresh token (encrypted).
+export async function gmailCallback(env, url) {
+  const [storeId, exp, back, s] = String(url.searchParams.get('state') || '').split('.');
+  const backTo = back === 'onboarding' ? 'onboarding' : 'app';
+  if (!storeId || s !== (await hmac(env, `${storeId}.${exp}.${back}`)) || Number(exp) < Date.now()) return { ok: false, back: backTo, error: 'link expired, try again' };
+  if (url.searchParams.get('error')) return { ok: false, back: backTo, error: url.searchParams.get('error') };
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code: url.searchParams.get('code') || '', client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(env, url.origin), grant_type: 'authorization_code' }),
+  });
+  const tok = await res.json().catch(() => ({}));
+  if (!res.ok || !tok.refresh_token) return { ok: false, back: backTo, error: tok.error_description || tok.error || 'Google did not give access' };
+  let account = '';
+  try { account = JSON.parse(dec.decode(unb64u(String(tok.id_token).split('.')[1]))).email || ''; } catch { account = ''; }
+  await env.DB.prepare(`INSERT INTO store_connections(store_id, kind, account, secret, status, note) VALUES (?, 'gmail', ?, ?, 'connected', NULL)
+      ON CONFLICT(store_id, kind) DO UPDATE SET account=excluded.account, secret=excluded.secret, status='connected', note=NULL`)
+    .bind(Number(storeId), account, await seal(env, tok.refresh_token)).run();
+  return { ok: true, back: backTo, account };
+}
+
+async function accessToken(env, conn) {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ refresh_token: await unseal(env, conn.secret), client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, grant_type: 'refresh_token' }),
+  });
+  const t = await res.json().catch(() => ({}));
+  if (!res.ok || !t.access_token) throw new Error(t.error === 'invalid_grant' ? 'Gmail access was removed. Connect again.' : `Google token error ${res.status}`);
+  return t.access_token;
+}
+
+// The Gmail search: attachments that look like invoices/sales reports, or anything from the senders the owner named.
+export function gmailQuery(answers = {}, days = 14) {
+  const senders = [...new Set([answers.sales?.email, ...(answers.invoices?.distributors || []).map((d) => d.email)].filter(Boolean))];
+  const words = '(invoice OR invoices OR statement OR bill OR receipt OR "delivery" OR "sales report" OR "daily sales" OR "z report" OR "item sales")';
+  const files = '(filename:pdf OR filename:csv OR filename:xlsx OR filename:jpg OR filename:jpeg OR filename:png)';
+  const who = senders.length ? ` OR from:(${senders.join(' OR ')})` : '';
+  return `has:attachment newer_than:${days}d ${files} (${words}${who}) -in:chats`;
+}
+
+function attachments(part, out = []) {
+  if (!part) return out;
+  if (part.filename && part.body?.attachmentId) out.push({ name: part.filename, mime: part.mimeType, id: part.body.attachmentId, size: part.body.size || 0 });
+  for (const p of part.parts || []) attachments(p, out);
+  return out;
+}
+const header = (msg, n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
+
+// Pull new invoice / sales-report attachments for one store. Safe to run often: each attachment is filed once.
+export async function gmailSync(env, store, { send = null, days = 14, max = 25 } = {}) {
+  const conn = await env.DB.prepare("SELECT * FROM store_connections WHERE store_id=? AND kind='gmail' AND status='connected'").bind(store.id).first();
+  if (!conn) return { ok: false, error: 'Gmail is not connected' };
+  if (!gmailReady(env)) return { ok: false, error: 'Gmail connect is not set up' };
+  let answers = {};
+  try { answers = JSON.parse(store.onboarding || '{}'); } catch { answers = {}; }
+  let token;
+  try { token = await accessToken(env, conn); }
+  catch (e) {
+    await env.DB.prepare("UPDATE store_connections SET status='error', note=? WHERE id=?").bind(String(e.message), conn.id).run();
+    return { ok: false, error: e.message };
+  }
+  const api = (path) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + path, { headers: { authorization: 'Bearer ' + token } }).then((r) => r.json());
+  const list = await api('messages?maxResults=' + max + '&q=' + encodeURIComponent(gmailQuery(answers, days)));
+  const salesFrom = String(answers.sales?.email || '').toLowerCase();
+  let found = 0, saved = 0;
+  const results = [];
+  for (const { id } of list.messages || []) {
+    const msg = await api(`messages/${id}?format=full`);
+    const from = header(msg, 'from').toLowerCase(), subject = header(msg, 'subject');
+    for (const a of attachments(msg.payload)) {
+      if (a.size > 15 * 1024 * 1024 || !/\.(pdf|csv|xlsx|jpe?g|png|txt)$/i.test(a.name)) continue;
+      found++;
+      const ref = `gmail:${id}:${a.name}`.slice(0, 250);
+      if (await env.DB.prepare('SELECT 1 FROM store_files WHERE store_id=? AND source_ref=?').bind(store.id, ref).first()) continue;
+      const data = await api(`messages/${id}/attachments/${a.id}`);
+      if (!data.data) continue;
+      const bytes = unb64u(data.data);
+      const hint = (salesFrom && from.includes(salesFrom)) || /sales|z.?report/i.test(subject) ? 'sales' : guessKind(a.name, a.mime) === 'other' ? 'invoice' : '';
+      const date = new Date(Number(msg.internalDate || Date.now())).toISOString().slice(0, 10);
+      const r = await saveStoreFile(env, store, { bytes, name: a.name, mime: a.mime, kind: hint, source: 'gmail', date: hint === 'sales' ? date : null });
+      if (!r.ok) continue;
+      await env.DB.prepare('UPDATE store_files SET source_ref=? WHERE id=?').bind(ref, r.id).run();
+      saved++;
+      if (env.STORE_DATA) {
+        const x = await processStoreFile(env, store, r.id, { bytes }).catch(() => null);
+        if (x && send) await afterFile(env, store, x, send).catch(() => {});
+        results.push({ file: a.name, kind: r.kind, status: x?.status || 'received' });
+      }
+    }
+  }
+  await env.DB.prepare("UPDATE store_connections SET last_sync=datetime('now'), status='connected', note=? WHERE id=?").bind(`${saved} new of ${found} attachments`, conn.id).run();
+  return { ok: true, found, saved, results };
+}
+
+// Every hour: each store with Gmail connected.
+export async function gmailSyncAll(env, send) {
+  if (!gmailReady(env)) return [];
+  const stores = (await env.DB.prepare("SELECT s.* FROM stores s JOIN store_connections c ON c.store_id = s.id AND c.kind='gmail' AND c.status='connected' WHERE s.status IN ('pilot','active')").all()).results;
+  const out = [];
+  for (const st of stores) {
+    try { out.push({ code: st.code, ...(await gmailSync(env, st, { send, days: 3 })) }); }
+    catch (e) { out.push({ code: st.code, ok: false, error: String(e.message || e) }); }
+  }
+  return out;
+}

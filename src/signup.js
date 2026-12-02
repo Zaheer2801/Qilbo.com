@@ -81,7 +81,8 @@ function clampPct(v, d) { const n = parseFloat(v); return Number.isFinite(n) ? M
 
 export async function listStores(db) {
   const rows = (await db.prepare('SELECT * FROM stores ORDER BY CASE status WHEN \'pending\' THEN 0 ELSE 1 END, id DESC').all()).results;
-  return rows.map((r) => { const { signup_ip, ...rest } = r; return { ...rest, profile: safe(r.profile) }; });
+  // onboarding (the app's setup answers, JSON) comes back as `answers`; `onboarding` is used for file progress
+  return rows.map((r) => { const { signup_ip, onboarding, ...rest } = r; return { ...rest, profile: safe(r.profile), answers: onboarding ? safe(onboarding) : null }; });
 }
 export async function decideStore(db, id, decision) {
   const status = decision === 'approve' ? 'pilot' : decision === 'decline' ? 'declined' : null;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Store, RefreshCw, CheckCircle2, XCircle, Phone, Mail, MapPin, Copy, Check, Circle, ExternalLink } from "lucide-react";
 import { api, type StoreSignup } from "../../lib/api";
+import { salesLabel, methodLabel } from "../../store/labels";
 
 // Stores that registered through the /join onboarding page. Approving makes them a pilot store.
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -17,7 +18,7 @@ export default function StoresTab() {
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const joinUrl = `${window.location.origin}/join`;
+  const joinUrl = `${window.location.origin}/start`;
 
   const load = async () => {
     setLoading(true); setError(null);
@@ -51,7 +52,7 @@ export default function StoresTab() {
           <button onClick={copy} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
             {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />} {copied ? "Copied" : "Copy sign-up link"}
           </button>
-          <a href="/join" target="_blank" rel="noopener" className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Open sign-up page</a>
+          <a href="/start" target="_blank" rel="noopener" className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700">Open sign-up page</a>
           <button onClick={load} aria-label="Refresh" className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2"><RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} /></button>
         </div>
       </div>
@@ -84,7 +85,8 @@ export default function StoresTab() {
               )}
             </div>
             {s.onboarding && s.setup_url && <Setup s={s} />}
-            {s.id !== 1 && (
+            {s.answers && <Answers s={s} />}
+            {s.id !== 1 && !s.answers && (
               <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm mt-3 pt-3 border-t border-dashed border-slate-200 dark:border-slate-800">
                 <Item k="POS" v={[s.pos, s.profile.registers ? `${s.profile.registers} register(s)` : null, s.profile.report_email ? `daily report email: ${s.profile.report_email}` : null].filter(Boolean).join(" · ")} />
                 <Item k="Sales" v={s.profile.sales_range} />
@@ -147,6 +149,31 @@ function Setup({ s }: { s: StoreSignup }) {
           Latest: {s.files.slice(0, 4).map((f) => `${KIND_LABEL[f.kind] || f.kind} (${f.source})`).join(" · ")}
         </div>
       )}
+    </div>
+  );
+}
+
+// A store that signed up in the app: everything it answered during setup.
+function Answers({ s }: { s: StoreSignup }) {
+  const a = s.answers || {};
+  const posName = a.pos?.name === "Other" ? a.pos?.other : a.pos?.name;
+  const yn = (v?: string | null) => (v === "yes" ? "yes" : v === "no" ? "no" : v ? "not sure" : null);
+  return (
+    <div className="mt-3 pt-3 border-t border-dashed border-slate-200 dark:border-slate-800">
+      <div className="text-[11px] uppercase tracking-wider text-slate-400 mb-2">
+        Setup answers {s.onboarded_at ? `· finished ${s.onboarded_at.slice(0, 10)}` : "· still answering"}
+      </div>
+      <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm">
+        <Item k="Store" v={[a.store?.type, a.store?.registers ? `${a.store.registers} register(s)` : null, a.store?.open && a.store?.close ? `${a.store.open}–${a.store.close}` : null].filter(Boolean).join(" · ")} />
+        <Item k="POS" v={[posName, a.pos?.back_office ? `back office: ${yn(a.pos.back_office)}` : null, a.pos?.export_items ? `item export: ${yn(a.pos.export_items)}` : null].filter(Boolean).join(" · ")} />
+        <Item k="Daily sales" v={[salesLabel(a.sales?.source), a.sales?.email].filter(Boolean).join(" · ")} />
+        <Item k="Invoice inbox" v={[a.inbox?.email, a.inbox?.choice === "connect" ? (s.gmail?.status === "connected" ? `Gmail connected (${s.gmail.account})` : "wants Gmail connect") : a.inbox?.choice === "forward" ? "forwarding" : a.inbox?.choice].filter(Boolean).join(" · ")} />
+        <Item k="Invoices" v={(a.invoices?.distributors || []).map((d) => `${d.name}: ${methodLabel(d.method)}${d.portal ? ` (${d.portal})` : ""}${d.email ? ` <${d.email}>` : ""}`).join(" · ")} />
+        <Item k="Alerts" v={[(a.notify?.channels || []).join(" + "), a.notify?.email, a.notify?.brief_time ? `brief ${a.notify.brief_time}` : null, s.tg_connected ? "Telegram linked" : null].filter(Boolean).join(" · ")} />
+        <Item k="Margin goals" v={a.goals ? `spirits ${a.goals.spirits}% · beer ${a.goals.beer}% · wine ${a.goals.wine}% · other ${a.goals.other}%` : null} />
+        <Item k="Biggest pains" v={(a.goals?.problems || []).join(" · ")} />
+        <Item k="Notes" v={a.goals?.notes} />
+      </dl>
     </div>
   );
 }

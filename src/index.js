@@ -4,6 +4,8 @@ import { joinPage, saveSignup, signupAlert, listStores, decideStore } from './si
 import { storeByToken, storeByCode, saveStoreFile, onboarding, recentFiles, intakePage, pctOf, storeEmail, ensureToken, setupUrl, KINDS } from './intake.js';
 import { botUsername, sendPriceAlerts } from './telegram.js';
 import { processStoreFile, afterFile, morningStoreBriefs } from './storeproc.js';
+import { handleStoreApi } from './storeapi.js';
+import { gmailSyncAll } from './gmail.js';
 export { StoreData } from './storedata.js';
 import {
   inventory,
@@ -213,6 +215,12 @@ export default {
         return json(st);
       }
 
+      // 0d. New stores' own accounts, onboarding and dashboard (organic signup at /start)
+      if (p.startsWith('/api/store/')) return await handleStoreApi(req, env, url, ctx, { send });
+      if ((p === '/start' || p.startsWith('/start/')) && req.method === 'GET' && env.ASSETS) {
+        return env.ASSETS.fetch(new Request(url.origin + '/index.html', req));
+      }
+
       // 4. Authentication: Login & Logout
       if (p === '/login' && req.method === 'POST') {
         let password = '';
@@ -317,6 +325,21 @@ export default {
     const localMinute = Number(parts.minute);
     const localWeekday = parts.weekday; // 'Mon', 'Tue', etc.
 
+    // Pilot stores: pull new invoice/sales emails from connected Gmail (every hour, day and night)
+    if (env.STORE_DATA) ctx.waitUntil(gmailSyncAll(env, send).catch((e) => console.error('gmail sync failed', e)));
+
+    // Pilot stores: each one gets its morning brief at the hour it picked (Telegram and/or email), once a day
+    if (env.STORE_DATA && localMinute >= 40 && localMinute <= 50) {
+      ctx.waitUntil((async () => {
+        try {
+          const done = await morningStoreBriefs(env, send, { hour: localHour });
+          if (done.length) await send(env, env.OWNER_CHAT_ID, `🏪 Pilot store briefs sent: ${esc(done.join(' · '))}`);
+        } catch (err) {
+          await send(env, env.OWNER_CHAT_ID, `⚠️ Pilot store briefs failed: ${esc(String(err.message || err))}`);
+        }
+      })());
+    }
+
     // Silent window: between 10 PM (22) and 8 AM (8)
     if (localHour < 8 || localHour >= 22) {
       return;
@@ -420,15 +443,7 @@ export default {
         } catch (err) {
           await send(env, env.OWNER_CHAT_ID, `⚠️ Qilbo brain check failed: ${esc(String(err.message || err))}`);
         }
-        // Pilot stores: each one that has had its first brief gets its own morning brief in its own chat
-        if (env.STORE_DATA) {
-          try {
-            const done = await morningStoreBriefs(env, send);
-            if (done.length) await send(env, env.OWNER_CHAT_ID, `🏪 Pilot store briefs sent: ${esc(done.join(' · '))}`);
-          } catch (err) {
-            await send(env, env.OWNER_CHAT_ID, `⚠️ Pilot store briefs failed: ${esc(String(err.message || err))}`);
-          }
-        }
+
       })());
       return;
     }
@@ -452,6 +467,8 @@ async function handleApi(req, env, url, ctx) {
       s.onboarding = await onboarding(db, { ...s, intake_token: tok });
       s.onboarding.pct = pctOf(s.onboarding);
       s.files = await recentFiles(db, s.id, 8);
+      try { s.gmail = await db.prepare("SELECT account, status, last_sync FROM store_connections WHERE store_id=? AND kind='gmail'").bind(s.id).first(); }
+      catch { s.gmail = null; } // store_connections not migrated yet
     }
     return json({ stores: stores.map(({ intake_token, tg_chat_id, ...r }) => ({ ...r, tg_connected: !!tg_chat_id })) });
   }

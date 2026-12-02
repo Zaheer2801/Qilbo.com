@@ -6,6 +6,7 @@ import { readTable, readItems, readSales, looksLike } from './readers.js';
 import { extractInvoice } from './ai.js';
 import { storeCall } from './storedata.js';
 import { todayLocal } from './db.js';
+import { channelsOf, sendEmail } from './mailer.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const n0 = (n) => Number(n || 0).toLocaleString('en-US');
@@ -141,7 +142,7 @@ export function storeBriefButtons(store, items) {
 // and let the Qilbo owner know.
 export async function afterFile(env, store, result, send) {
   const chat = store.tg_chat_id;
-  if (result?.message && chat) await send(env, chat, result.message).catch(() => {});
+  if (result?.message && chat && channelsOf(store).telegram) await send(env, chat, result.message).catch(() => {});
   if (!result?.ok || !['items', 'sales', 'invoice'].includes(result.kind)) return;
   let flag = null;
   try { flag = await env.DB.prepare('SELECT first_brief_at FROM stores WHERE id=?').bind(store.id).first(); } catch { return; } // column not migrated yet
@@ -149,25 +150,40 @@ export async function afterFile(env, store, result, send) {
   const b = await storeBrief(env, store);
   if (!b.ready) return;
   await env.DB.prepare("UPDATE stores SET first_brief_at=datetime('now') WHERE id=? AND first_brief_at IS NULL").bind(store.id).run();
-  if (chat) {
-    await send(env, chat, `🎉 That’s enough to start. Here is your first Qilbo brief for <b>${esc(store.name)}</b>. From now on it comes every morning.`).catch(() => {});
+  const ch = channelsOf(store);
+  const intro = `🎉 That’s enough to start. Here is your first Qilbo brief for <b>${esc(store.name)}</b>. From now on it comes every morning.`;
+  if (chat && ch.telegram) {
+    await send(env, chat, intro).catch(() => {});
     await send(env, chat, b.brief.text, b.brief.items.length ? { reply_markup: { inline_keyboard: storeBriefButtons(store, b.brief.items) } } : {}).catch(() => {});
   }
+  if (ch.email) await sendEmail(env, ch.email, `Your first Qilbo brief for ${store.name}`, intro + '\n\n' + b.brief.text).catch(() => {});
   if (env.OWNER_CHAT_ID) {
     await send(env, env.OWNER_CHAT_ID, `🧠 <b>${esc(store.name)}</b> (${esc(store.code)}) has enough data: ${n0(b.readiness.products)} items, ${b.readiness.days} days of sales, ${b.readiness.invoices} invoices. First brief sent (${b.brief.items.length} findings).`).catch(() => {});
   }
 }
 
 // Every morning: a brief for each pilot store that is ready and has Telegram connected.
-export async function morningStoreBriefs(env, send) {
-  const stores = (await env.DB.prepare(`SELECT * FROM stores WHERE status IN ('pilot','active') AND id <> 1 AND tg_chat_id IS NOT NULL AND first_brief_at IS NOT NULL`).all()).results;
+// hour: the local hour now; each store gets its brief at the hour it picked in onboarding (default 9), once a day.
+export async function morningStoreBriefs(env, send, { hour = null, today = todayLocal() } = {}) {
+  const stores = (await env.DB.prepare(`SELECT * FROM stores WHERE status IN ('pilot','active') AND id <> 1 AND first_brief_at IS NOT NULL`).all()).results;
   const done = [];
   for (const st of stores) {
     try {
+      const ch = channelsOf(st);
+      if (!(st.tg_chat_id && ch.telegram) && !ch.email) continue;
+      if (ch.topics && !ch.topics.includes('morning_brief')) continue;
+      if (hour != null && ch.hour !== hour) continue;
+      const sentKey = `brief_sent_${st.id}`;
+      const sent = await env.DB.prepare('SELECT value FROM settings WHERE key=?').bind(sentKey).first();
+      if (sent?.value === today) continue;
+      await env.DB.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').bind(sentKey, today).run();
       const b = await storeBrief(env, st);
       if (!b.ready) continue;
-      await send(env, st.tg_chat_id, `☀️ <b>Good morning!</b> Here’s what Qilbo found for ${esc(st.name)}.\n\n` + b.brief.text,
-        b.brief.items.length ? { reply_markup: { inline_keyboard: storeBriefButtons(st, b.brief.items) } } : {});
+      const text = `☀️ <b>Good morning!</b> Here’s what Qilbo found for ${esc(st.name)}.\n\n` + b.brief.text;
+      if (st.tg_chat_id && ch.telegram) {
+        await send(env, st.tg_chat_id, text, b.brief.items.length ? { reply_markup: { inline_keyboard: storeBriefButtons(st, b.brief.items) } } : {});
+      }
+      if (ch.email) await sendEmail(env, ch.email, `Qilbo morning brief · ${st.name}`, text).catch(() => {});
       done.push(`${st.code}: ${b.brief.items.length}`);
     } catch (e) {
       done.push(`${st.code}: failed (${String(e.message || e).slice(0, 80)})`);

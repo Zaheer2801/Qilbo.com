@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test": "node test/ledger.test.js && node test/backend.test.js && node test/phase4_po_and_filters.test.js && node test/category_review.test.js && node test/brain.test.js && node test/telegram_menu.test.js && node test/signup.test.js && node test/intake.test.js && node test/labels.test.js && node test/pricewatch.test.js && node test/readers.test.js && node test/storedata.test.js",
+    "test": "node test/ledger.test.js && node test/backend.test.js && node test/phase4_po_and_filters.test.js && node test/category_review.test.js && node test/brain.test.js && node test/telegram_menu.test.js && node test/signup.test.js && node test/intake.test.js && node test/labels.test.js && node test/pricewatch.test.js && node test/readers.test.js && node test/storedata.test.js && node test/storeapi.test.js",
     "sync:sample": "python3 -m nrs_pipeline.sync_engine",
     "sync:gmail": "python3 -m nrs_pipeline.sync_engine --fetch-gmail",
     "sync:all": "python3 -m nrs_pipeline.batch_fetch_all",
@@ -16,7 +16,8 @@
     "migrate:stores": "wrangler d1 execute discount-liquor --remote --file=migrate/v7_store_signups.sql",
     "migrate:intake": "wrangler d1 execute discount-liquor --remote --file=migrate/v8_store_intake.sql",
     "migrate:prices": "wrangler d1 execute discount-liquor --remote --file=migrate/v9_price_watch.sql",
-    "migrate:storedata": "wrangler d1 execute discount-liquor --remote --file=migrate/v10_store_data.sql"
+    "migrate:storedata": "wrangler d1 execute discount-liquor --remote --file=migrate/v10_store_data.sql",
+    "migrate:accounts": "wrangler d1 execute discount-liquor --remote --file=migrate/v11_store_accounts.sql"
   },
   "devDependencies": {
     "puppeteer-core": "^25.16.0",
