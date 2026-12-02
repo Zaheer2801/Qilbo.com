@@ -8,7 +8,6 @@ import {
   Wine,
   Plus,
   Check,
-  Calculator,
   SlidersHorizontal,
 } from "lucide-react";
 import type { ApiInventoryItem } from "../../types";
@@ -602,277 +601,152 @@ export default function InventoryTab({
         </div>
       )}
 
-      {/* 4. MAIN ENRICHED INVENTORY PRODUCT LIST */}
+      {/* 4. MAIN INVENTORY TABLE (one clean card, Shopify-style rows) */}
       {!groupByBrand && hasItems && (
-        <div className="space-y-2.5">
+        <div className="bg-white dark:bg-[#141519] border border-[#EAEAEC] dark:border-white/[0.07] rounded-[20px] overflow-hidden">
           {/* Header Row on Desktop */}
-          <div className="hidden sm:grid grid-cols-12 gap-3 px-5 py-2.5 text-xs font-bold text-slate-400 uppercase tracking-wider">
-            <div className="col-span-4">Product & Distributor</div>
-            <div className="col-span-2 text-center">On Hand & Status</div>
-            <div className="col-span-2 text-center">Sales ({currentRange.label}) & /Wk</div>
-            <div className="col-span-2 text-right">Cost, Price & Margin</div>
-            <div className="col-span-2 text-right">Suggested & PO</div>
+          <div className="hidden sm:grid grid-cols-12 gap-3 px-5 py-3 bg-[#FAFAFB] dark:bg-white/[0.02] border-b border-[#EAEAEC] dark:border-white/[0.07] text-[12px] font-medium text-[#74757B]">
+            <div className="col-span-4">Product</div>
+            <div className="col-span-2">On hand</div>
+            <div className="col-span-2">Sold · {currentRange.label}</div>
+            <div className="col-span-2 text-right">Price · cost · margin</div>
+            <div className="col-span-2 text-right">Order</div>
           </div>
 
-          {/* Product Items */}
+          <div className="divide-y divide-[#F1F1F3] dark:divide-white/[0.06]">
           {filtered.slice(0, 150).map((it) => {
             const catConf = getCategoryConfig(it.category);
-            const brandStyle = getBrandChipStyle(it.category, it.brand);
             const distBadge = getDistributorBadge(it.distributor);
             const initials = getBrandInitials(it.brand, it.clean_name || it.name);
 
             const isOut = it.status === "OUT";
             const isReorder = it.status === "REORDER";
-            const isNotCounted = it.status === "NOT COUNTED";
             const isAdded = !!addedPoMap[it.id];
             const isShowingCalc = showArithmeticId === it.id;
+            const statusStyle = isOut
+              ? "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400"
+              : isReorder
+              ? "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400"
+              : it.status === "NOT COUNTED"
+              ? "bg-[#F1F1F3] text-[#55565C] dark:bg-white/[0.06] dark:text-[#A1A1AA]"
+              : it.status === "OVERSTOCK"
+              ? "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300"
+              : it.status === "NOT SELLING"
+              ? "bg-[#F1F1F3] text-[#74757B] dark:bg-white/[0.06] dark:text-[#A1A1AA]"
+              : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400";
+            const statusLabel = ({ OUT: "Out", REORDER: "Reorder", OK: "OK", OVERSTOCK: "Too much", "NOT SELLING": "Not selling", "NOT COUNTED": "Not counted" } as Record<string, string>)[it.status] || it.status;
+            const sub = [
+              shouldShowSize(it.clean_name || it.name, it.size) ? it.size : null,
+              it.brand,
+              it.distributor && it.distributor !== "Unknown" ? distBadge.label : null,
+            ].filter(Boolean).join(" · ");
 
             return (
               <div
                 key={it.id}
                 onClick={() => setSelectedProductId(it.id)}
-                className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 rounded-2xl p-3 sm:px-5 sm:py-3.5 transition shadow-sm hover:shadow-md cursor-pointer relative overflow-hidden"
+                className="px-4 sm:px-5 py-3 hover:bg-[#FAFAFB] dark:hover:bg-white/[0.02] transition cursor-pointer"
               >
-                {/* Left category accent border */}
-                <div
-                  className="absolute left-0 top-0 bottom-0 w-1.5"
-                  style={{ backgroundColor: catConf.hex }}
-                />
-
-                {/* Desktop Row Grid (>= 640px) */}
-                <div className="hidden sm:grid grid-cols-12 gap-3 items-center pl-1">
-                  {/* Col 1-4: Icon -> Name + Size -> Chips */}
+                {/* Desktop row */}
+                <div className="hidden sm:grid grid-cols-12 gap-3 items-center">
                   <div className="col-span-4 flex items-center gap-3 min-w-0">
                     <div
-                      className="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 border shadow-2xs"
-                      style={{
-                        backgroundColor: `${catConf.hex}15`,
-                        color: catConf.hex,
-                        borderColor: `${catConf.hex}30`,
-                      }}
+                      className="w-10 h-10 rounded-xl border border-[#EAEAEC] dark:border-white/10 bg-[#FAFAFB] dark:bg-white/[0.03] flex items-center justify-center text-[11px] font-semibold shrink-0"
+                      style={{ color: catConf.hex }}
                     >
                       {initials}
                     </div>
-
                     <div className="min-w-0 flex-1">
-                      <div className="font-extrabold text-slate-900 dark:text-white text-sm tracking-tight truncate flex items-center gap-1.5">
+                      <div className="text-[13px] font-medium text-ink dark:text-white truncate flex items-center gap-1.5">
                         <span className="truncate">{it.clean_name || it.name}</span>
-                        {it.is_top_shelf === 1 && (
-                          <span className="text-[10px] bg-amber-100 text-amber-900 px-1.5 py-0.2 rounded font-bold border border-amber-300 shrink-0">
-                            ★ Top Shelf
-                          </span>
-                        )}
+                        {it.is_top_shelf === 1 && <span className="text-[11px] text-amber-600 shrink-0" title="Top shelf">★</span>}
                         {it.do_not_reorder === 1 && (
-                          <span className="text-[10px] bg-rose-100 text-rose-900 px-1.5 py-0.2 rounded font-bold border border-rose-300 shrink-0">
-                            No Reorder
-                          </span>
+                          <span className="text-[11px] px-1.5 rounded-md bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400 shrink-0">No reorder</span>
                         )}
                       </div>
-
-                      <div className="flex flex-wrap items-center gap-1 mt-1">
-                        {shouldShowSize(it.clean_name || it.name, it.size) && (
-                          <span className="font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
-                            {it.size}
-                          </span>
-                        )}
-                        <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${brandStyle.bg} ${brandStyle.text} ${brandStyle.border}`}
-                        >
-                          {it.brand || "Brand"}
-                        </span>
-                        {it.distributor && it.distributor !== "Unknown" && (
-                          <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${distBadge.bg} ${distBadge.text} ${distBadge.border}`}
-                          >
-                            {distBadge.label}
-                          </span>
-                        )}
-                      </div>
+                      <div className="text-[12px] text-[#9A9BA1] truncate mt-0.5">{sub || it.category}</div>
                     </div>
                   </div>
 
-                  {/* Col 5-6: On Hand & Status */}
-                  <div className="col-span-2 flex flex-col items-center justify-center text-center">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-base font-black text-slate-900 dark:text-white">
-                        {it.on_hand != null ? it.on_hand : "–"}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setShowArithmeticId(isShowingCalc ? null : it.id);
-                        }}
-                        title={it.arithmetic || it.basis}
-                        className="p-1 text-slate-400 hover:text-blue-600 rounded bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                      >
-                        <Calculator className="w-3 h-3" />
-                      </button>
-                    </div>
+                  <div className="col-span-2 flex items-center gap-2">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowArithmeticId(isShowingCalc ? null : it.id);
+                      }}
+                      title={it.arithmetic || it.basis}
+                      className="min-w-[52px] h-8 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-white/10 text-[13px] font-medium text-ink dark:text-white tabular-nums text-left hover:border-[#F7A46E] transition"
+                    >
+                      {it.on_hand != null ? it.on_hand : "–"}
+                    </button>
+                    <span className={`text-[11px] font-medium px-2 h-5 inline-flex items-center rounded-full ${statusStyle}`}>{statusLabel}</span>
+                  </div>
 
+                  <div className="col-span-2">
                     {isShowingCalc ? (
-                      <span className="text-[10px] font-mono text-blue-600 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded mt-0.5">
-                        {it.arithmetic || it.basis}
-                      </span>
+                      <span className="text-[11px] text-[#74757B]">{it.arithmetic || it.basis}</span>
                     ) : (
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <span
-                          className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${
-                            isOut
-                              ? "bg-red-100 text-red-700"
-                              : isReorder
-                              ? "bg-amber-100 text-amber-700"
-                              : isNotCounted
-                              ? "bg-blue-100 text-blue-700"
-                              : it.status === "OVERSTOCK"
-                              ? "bg-purple-100 text-purple-700"
-                              : it.status === "NOT SELLING"
-                              ? "bg-stone-100 text-stone-700"
-                              : "bg-emerald-100 text-emerald-700"
-                          }`}
-                        >
-                          {it.status}
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono">
-                          {it.weeks_left != null ? `${it.weeks_left.toFixed(1)}w` : ""}
-                        </span>
-                      </div>
+                      <>
+                        <div className="text-[13px] text-ink dark:text-white tabular-nums">{it.sold_range ?? it.sold30} sold</div>
+                        <div className="text-[12px] text-[#9A9BA1] tabular-nums">
+                          {it.per_week.toFixed(1)}/wk
+                          {it.weeks_left != null ? ` · ${it.weeks_left.toFixed(1)} wk left` : ""}
+                        </div>
+                      </>
                     )}
                   </div>
 
-                  {/* Col 7-8: Sold in Range + /Week */}
-                  <div className="col-span-2 text-center">
-                    <div className="font-extrabold text-sm text-slate-900 dark:text-white">
-                      {it.sold_range ?? it.sold30} sold
-                    </div>
-                    <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      ~{it.per_week.toFixed(1)}/wk
-                      {it.sales_range_amount != null && it.sales_range_amount > 0 && (
-                        <span> • ${it.sales_range_amount.toFixed(0)}</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Col 9-10: Cost, Shelf Price & Margin */}
                   <div className="col-span-2 text-right">
-                    <div className="text-sm font-black text-slate-900 dark:text-white">
-                      {it.display_price || "–"}{" "}
-                      <span className="text-[11px] font-normal text-slate-400">
-                        (${it.cost != null ? it.cost.toFixed(2) : "–"} cost)
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-semibold text-emerald-600 mt-0.5">
-                      {it.profit_per_bottle != null ? (
-                        <span>
-                          +${it.profit_per_bottle.toFixed(2)} ({it.margin_pct ?? 0}%)
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">margin –</span>
+                    <div className="text-[13px] font-medium text-ink dark:text-white tabular-nums">{it.display_price || "–"}</div>
+                    <div className="text-[12px] text-[#9A9BA1] tabular-nums">
+                      {it.cost != null ? `$${it.cost.toFixed(2)} cost` : "no cost"}
+                      {it.margin_pct != null && (
+                        <span className={it.margin_pct >= 30 ? "text-emerald-600" : it.margin_pct >= 20 ? "text-amber-600" : "text-rose-600"}> · {it.margin_pct}%</span>
                       )}
                     </div>
                   </div>
 
-                  {/* Col 11-12: Suggested Order + Add to PO */}
-                  <div className="col-span-2 flex items-center justify-end gap-2">
-                    <div className="text-right">
-                      <div className="text-xs font-bold text-blue-600">
-                        {it.suggested_cases && it.suggested_cases > 0 ? `${it.suggested_cases} cs` : "0 cs"}
-                      </div>
-                      <span className="text-[10px] text-slate-400 font-medium">suggested</span>
-                    </div>
-
+                  <div className="col-span-2 flex items-center justify-end gap-2.5">
+                    <span className="text-[12px] text-[#9A9BA1] tabular-nums">
+                      {it.suggested_cases && it.suggested_cases > 0 ? `${it.suggested_cases} cs` : ""}
+                    </span>
                     <button
                       onClick={(e) => handleAddToPO(e, it)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm border ${
+                      className={`h-8 px-3 rounded-lg text-[12px] font-medium transition flex items-center gap-1 border ${
                         isAdded
                           ? "bg-emerald-600 text-white border-emerald-600"
-                          : "bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800"
+                          : "bg-white dark:bg-transparent text-[#3F4046] dark:text-[#D4D4D8] border-[#E4E4E7] dark:border-white/10 hover:bg-[#F6F6F7] dark:hover:bg-white/[0.05]"
                       }`}
                     >
-                      {isAdded ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Added</span>
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Add to PO</span>
-                        </>
-                      )}
+                      {isAdded ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                      <span>{isAdded ? "Added" : "Add to PO"}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Mobile Card (< 640px) - STRICT 2 LINES MAX PER ITEM */}
-                <div className="sm:hidden space-y-1.5 pl-1">
-                  {/* Line 1: Name + Size + Badges (Left) | Status Badge (Right) */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="font-extrabold text-slate-900 dark:text-white text-xs truncate">
-                        {it.clean_name || it.name}
-                      </span>
-                      {shouldShowSize(it.clean_name || it.name, it.size) && (
-                        <span className="font-mono text-[9px] font-bold bg-slate-100 dark:bg-slate-800 px-1 py-0.2 rounded text-slate-600 shrink-0">
-                          {it.size}
-                        </span>
-                      )}
-                      {it.distributor && it.distributor !== "Unknown" && (
-                        <span
-                          className={`text-[9px] font-semibold px-1 py-0.2 rounded border ${distBadge.bg} ${distBadge.text} ${distBadge.border} shrink-0`}
-                        >
-                          {distBadge.label}
-                        </span>
-                      )}
-                    </div>
-
-                    <span
-                      className={`text-[9px] font-black px-1.5 py-0.2 rounded-full shrink-0 ${
-                        isOut
-                          ? "bg-red-100 text-red-700"
-                          : isReorder
-                          ? "bg-amber-100 text-amber-700"
-                          : isNotCounted
-                          ? "bg-blue-100 text-blue-700"
-                          : "bg-emerald-100 text-emerald-700"
-                      }`}
-                    >
-                      {it.status}
-                    </span>
+                {/* Mobile row */}
+                <div className="sm:hidden flex items-center gap-3">
+                  <div
+                    className="w-10 h-10 rounded-xl border border-[#EAEAEC] dark:border-white/10 bg-[#FAFAFB] dark:bg-white/[0.03] flex items-center justify-center text-[11px] font-semibold shrink-0"
+                    style={{ color: catConf.hex }}
+                  >
+                    {initials}
                   </div>
-
-                  {/* Line 2: On Hand • Sold/Wk • Cost/Price • Sug Cs (Left) | Compact Add to PO (Right) */}
-                  <div className="flex items-center justify-between gap-1 text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800">
-                    <div className="flex items-center gap-1 text-slate-600 dark:text-slate-400 truncate">
-                      <span className="font-black text-slate-900 dark:text-white">
-                        {it.on_hand != null ? `${it.on_hand} on hand` : "not counted"}
-                      </span>
-                      <span>•</span>
-                      <span>{it.sold_range ?? it.sold30} sold (~{it.per_week.toFixed(1)}/w)</span>
-                      <span>•</span>
-                      <span className="font-bold text-slate-800 dark:text-slate-200">
-                        {it.display_price}
-                      </span>
-                      {it.margin_pct != null && (
-                        <span className="text-emerald-600 font-semibold">({it.margin_pct}%)</span>
-                      )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-ink dark:text-white truncate">{it.clean_name || it.name}</span>
+                      <span className={`text-[10px] font-medium px-1.5 h-5 inline-flex items-center rounded-full shrink-0 ${statusStyle}`}>{statusLabel}</span>
                     </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {it.suggested_cases && it.suggested_cases > 0 ? (
-                        <span className="text-[10px] font-bold text-blue-600">
-                          {it.suggested_cases}cs
-                        </span>
-                      ) : null}
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <span className="text-[12px] text-[#9A9BA1] truncate">
+                        {it.on_hand != null ? `${it.on_hand} on hand` : "not counted"} · {it.sold_range ?? it.sold30} sold · {it.display_price || "–"}
+                        {it.margin_pct != null ? ` (${it.margin_pct}%)` : ""}
+                      </span>
                       <button
                         onClick={(e) => handleAddToPO(e, it)}
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition flex items-center gap-1 ${
-                          isAdded
-                            ? "bg-emerald-600 text-white"
-                            : "bg-blue-600 text-white hover:bg-blue-700"
-                        }`}
+                        className={`h-6 px-2 rounded-md text-[11px] font-medium shrink-0 ${isAdded ? "bg-emerald-600 text-white" : "bg-accent text-white"}`}
                       >
-                        {isAdded && <Check className="w-3 h-3" />}
-                        <span>{isAdded ? "Added" : "+ PO"}</span>
+                        {isAdded ? "Added" : "+ PO"}
                       </button>
                     </div>
                   </div>
@@ -880,6 +754,12 @@ export default function InventoryTab({
               </div>
             );
           })}
+          </div>
+          {filtered.length > 150 && (
+            <div className="px-5 py-3 border-t border-[#F1F1F3] dark:border-white/[0.06] text-[12px] text-[#9A9BA1]">
+              Showing 150 of {filtered.length}. Search or filter to see the rest.
+            </div>
+          )}
         </div>
       )}
 

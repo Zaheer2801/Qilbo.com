@@ -10,7 +10,7 @@ html {
 }
 
 body {
-  background-color: #F6F7FB;
+  background-color: #F5F5F7;
   color: #0F172A;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -52,3 +52,43 @@ h1, h2, h3, h4, h5, h6 {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Dashboard look (.qd): calm, clean, one accent ----------
+   The tabs were written with heavy weights, mono numbers and blue buttons; these rules soften them all at once
+   so every tab matches the new shell: Inter, medium/semibold weights, light borders, Qilbo orange as the accent. */
+.qd { font-feature-settings: "cv11", "ss01"; }
+.qd h1, .qd h2, .qd h3, .qd h4 { font-family: 'Inter', system-ui, sans-serif; letter-spacing: -0.015em; }
+.qd .font-black { font-weight: 700; }
+.qd .font-extrabold { font-weight: 600; }
+.qd .font-bold { font-weight: 600; }
+.qd .font-mono { font-family: 'Inter', system-ui, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.qd .tracking-tight { letter-spacing: -0.015em; }
+.qd .uppercase.tracking-wider { letter-spacing: 0.06em; font-weight: 500; }
+.qd .rounded-3xl { border-radius: 1.25rem; }
+.qd .shadow-sm, .qd .shadow-2xs { box-shadow: 0 1px 2px rgba(16, 16, 20, 0.04); }
+.qd .shadow-md, .qd .hover\:shadow-md:hover { box-shadow: 0 4px 14px rgba(16, 16, 20, 0.06); }
+.qd .border-slate-200\/80, .qd .border-slate-200, .qd .border-slate-100 { border-color: #EAEAEC; }
+.qd .bg-slate-50 { background-color: #F7F7F8; }
+.qd .text-slate-900 { color: #0F1014; }
+.qd .text-slate-500 { color: #74757B; }
+.qd .text-slate-400 { color: #9A9BA1; }
+/* primary actions in Qilbo orange */
+.qd .bg-blue-600 { background-color: #F2620F; }
+.qd .hover\:bg-blue-700:hover, .qd .bg-blue-700 { background-color: #D9540A; }
+.qd .text-blue-600, .qd .text-blue-700 { color: #D9540A; }
+.qd .hover\:text-blue-600:hover { color: #D9540A; }
+.qd .bg-blue-50, .qd .bg-blue-50\/70 { background-color: #FFF4EC; }
+.qd .hover\:bg-blue-100:hover { background-color: #FFE6D4; }
+.qd .border-blue-200, .qd .border-blue-200\/80, .qd .border-blue-300 { border-color: #FFD3B3; }
+.qd .hover\:border-blue-400:hover, .qd .focus\:border-blue-500:focus { border-color: #F7A46E; }
+.qd .ring-blue-300 { --tw-ring-color: #FFD3B3; }
+.qd .bg-slate-900.text-white { background-color: #0F1014; }
+.dark .qd .text-slate-900, .dark.qd .text-slate-900 { color: #F4F4F5; }
+.dark .qd .bg-slate-50, .dark.qd .bg-slate-50 { background-color: rgba(255,255,255,0.03); }
+.dark .qd .border-slate-200\/80, .dark.qd .border-slate-200\/80, .dark .qd .border-slate-200, .dark.qd .border-slate-200, .dark .qd .border-slate-100, .dark.qd .border-slate-100 { border-color: rgba(255,255,255,0.07); }
+.dark .qd .bg-white, .dark.qd .bg-white { background-color: #141519; }
+.qd .border-blue-500, .qd .border-blue-600, .qd .border-blue-400 { border-color: #F2620F; }
+.qd .text-blue-800, .qd .text-blue-900, .qd .text-blue-500 { color: #C2410C; }
+.qd .bg-blue-100 { background-color: #FFE6D4; }
+.qd .bg-blue-500, .qd .hover\:bg-blue-500:hover { background-color: #F2620F; }
+.qd .ring-blue-500, .qd .focus\:ring-blue-500:focus { --tw-ring-color: #F7A46E; }
