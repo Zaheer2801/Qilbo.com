@@ -3,6 +3,8 @@ import { runBrain, listFindings, findingsSummary, decide, briefText } from './br
 import { joinPage, saveSignup, signupAlert, listStores, decideStore } from './signup.js';
 import { storeByToken, storeByCode, saveStoreFile, onboarding, recentFiles, intakePage, pctOf, storeEmail, ensureToken, setupUrl, KINDS } from './intake.js';
 import { botUsername, sendPriceAlerts } from './telegram.js';
+import { processStoreFile, afterFile, morningStoreBriefs } from './storeproc.js';
+export { StoreData } from './storedata.js';
 import {
   inventory,
   salesSummary,
@@ -107,7 +109,9 @@ export default {
           try { form = await req.formData(); } catch { return json({ ok: false, error: 'Bad upload' }, 400); }
           const file = form.get('file');
           if (!file || typeof file === 'string') return json({ ok: false, error: 'No file' }, 400);
-          const r = await saveStoreFile(env, store, { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, mime: file.type, kind: String(form.get('kind') || ''), source: 'upload' });
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const r = await saveStoreFile(env, store, { bytes, name: file.name, mime: file.type, kind: String(form.get('kind') || ''), source: 'upload' });
+          if (r.ok) ctx.waitUntil(readStoreFile(env, store, r.id, bytes));
           return json(r, r.ok ? 200 : 400);
         }
         if (action === 'done' && req.method === 'POST') {
@@ -127,10 +131,12 @@ export default {
         if (!env.INGEST_KEY || req.headers.get('x-ingest-key') !== env.INGEST_KEY) return json({ error: 'unauthorized' }, 401);
         const store = await storeByCode(env.DB, url.searchParams.get('code'));
         if (!store) return json({ ok: false, error: 'No active store with that code' }, 404);
+        const bytes = new Uint8Array(await req.arrayBuffer());
         const r = await saveStoreFile(env, store, {
-          bytes: new Uint8Array(await req.arrayBuffer()), name: url.searchParams.get('file') || 'email_attachment',
+          bytes, name: url.searchParams.get('file') || 'email_attachment',
           mime: (req.headers.get('content-type') || '').split(';')[0], kind: url.searchParams.get('kind') || '', source: 'email', date: url.searchParams.get('date') || null,
         });
+        if (r.ok) ctx.waitUntil(readStoreFile(env, store, r.id, bytes));
         return json(r, r.ok ? 200 : 400);
       }
 
@@ -413,6 +419,15 @@ export default {
           await send(env, env.OWNER_CHAT_ID, brief.text, keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {});
         } catch (err) {
           await send(env, env.OWNER_CHAT_ID, `⚠️ Qilbo brain check failed: ${esc(String(err.message || err))}`);
+        }
+        // Pilot stores: each one that has had its first brief gets its own morning brief in its own chat
+        if (env.STORE_DATA) {
+          try {
+            const done = await morningStoreBriefs(env, send);
+            if (done.length) await send(env, env.OWNER_CHAT_ID, `🏪 Pilot store briefs sent: ${esc(done.join(' · '))}`);
+          } catch (err) {
+            await send(env, env.OWNER_CHAT_ID, `⚠️ Pilot store briefs failed: ${esc(String(err.message || err))}`);
+          }
         }
       })());
       return;
@@ -939,4 +954,18 @@ function dashboardShellHtml() {
   </div>
 </body>
 </html>`;
+}
+
+// Read a pilot store's file into its own database, then tell the store (and send its first brief once it's ready).
+// Never throws: a bad file is marked failed with a reason the owner can read.
+export async function readStoreFile(env, store, fileId, bytes = null) {
+  if (!env.STORE_DATA) return null;
+  try {
+    const r = await processStoreFile(env, store, fileId, { bytes });
+    await afterFile(env, store, r, send);
+    return r;
+  } catch (e) {
+    console.error('store file read failed', store.code, fileId, e);
+    return null;
+  }
 }

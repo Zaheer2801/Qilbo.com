@@ -1,0 +1,4 @@
+Token,Item Name,Variation Name,SKU,Description,Category,GTIN,Price,Current Quantity Main St,Default Unit Cost
+TOK1,Patron Silver,750ml,PS750,,Tequila,721733000029,$49.99,8,$37.50
+TOK2,Patron Silver,375ml,PS375,,Tequila,721733000036,$27.99,5,$18.75
+TOK3,Lighter,Regular,,,Accessories,,$1.99,40,

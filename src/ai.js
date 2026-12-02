@@ -224,13 +224,16 @@ const INVOICE_SCHEMA = {
   required: ['distributor', 'lines'],
 };
 
-export async function extractInvoice(env, bytes, mimeType) {
+// store: leave out for Discount Liquor; pilot stores pass { name, city, state } so the prompt isn't about store 1.
+export async function extractInvoice(env, bytes, mimeType, store = null) {
   const b64 = toBase64(bytes);
-  const prompt = `This is a liquor/beer distributor invoice or picklist for Discount Liquor (2105 E Orange Ave, Eustis FL 32726).
+  const who = store
+    ? `a supplier or distributor invoice for ${store.name}${store.city ? ` (${store.city}${store.state ? ', ' + store.state : ''})` : ''}, a retail store (liquor, beer, convenience, smoke or vape)`
+    : 'a liquor/beer distributor invoice or picklist for Discount Liquor (2105 E Orange Ave, Eustis FL 32726)';
+  const prompt = `This is ${who}.
 Extract every product line that was delivered. Skip lines with 0 quantity. Use NET prices after discounts.
-"bottles" must be total retail units delivered (e.g. 1 case of 12 = 12, 3 cases of 6 = 18, 7 cases of 6 4-packs = 42 retail packs).
-Distributors: Breakthru Beverage, Southern Glazer's (Proof), Gold Coast (RBG Spirits/Reyes), Florida Distributors, Wayne Densch.
-Return dates as yyyy-mm-dd.`;
+"bottles" must be total retail units delivered (e.g. 1 case of 12 = 12, 3 cases of 6 = 18, 7 cases of 6 4-packs = 42 retail packs, 1 carton of cigarettes = 10 packs).
+${store ? '' : "Distributors: Breakthru Beverage, Southern Glazer's (Proof), Gold Coast (RBG Spirits/Reyes), Florida Distributors, Wayne Densch.\n"}Return dates as yyyy-mm-dd.`;
 
   const r = await gemini(env, {
     contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: b64 } }, { text: prompt }] }],

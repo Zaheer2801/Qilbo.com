@@ -84,7 +84,7 @@ async function belowCost(db, ctx) {
       GROUP BY p.id HAVING q >= 1`).bind(addDays(ctx.today, -30)).all()).results;
   const out = [];
   for (const r of rows) {
-    const avg = r.a / r.q / (1 + TAX);
+    const avg = r.a / r.q / (1 + ctx.tax);
     if (avg >= r.cost) continue;
     const t = targetFor(ctx, r.category);
     const fix = priceAtMargin(r.cost, t);
@@ -109,7 +109,7 @@ async function lowMargin(db, ctx) {
       GROUP BY p.id HAVING q >= 2`).bind(addDays(ctx.today, -30)).all()).results;
   const out = [];
   for (const r of rows) {
-    const avg = r.a / r.q / (1 + TAX);
+    const avg = r.a / r.q / (1 + ctx.tax);
     const m = margin(avg, r.cost);
     const t = targetFor(ctx, r.category);
     if (m == null || m < 0 || m >= t - 0.03) continue; // 3 points of slack before nagging
@@ -208,7 +208,7 @@ async function rangUnderPrice(db, ctx) {
       GROUP BY p.id HAVING q >= 2`).bind(addDays(ctx.today, -7)).all()).results;
   const out = [];
   for (const r of rows) {
-    const avg = r.a / r.q / (1 + TAX);
+    const avg = r.a / r.q / (1 + ctx.tax);
     const gap = r.price - avg;
     if (gap < 0.5 || gap / r.price < 0.03) continue;
     out.push({
@@ -226,7 +226,7 @@ async function rangUnderPrice(db, ctx) {
 
 // Best sellers that are out or will be out before the next delivery; and money stuck in dead stock.
 async function stockChecks(db, ctx) {
-  const inv = await inventory(db, { onlyTracked: true });
+  const inv = await inventory(db, { onlyTracked: true, tax: ctx.tax });
   const out = [];
   for (const r of inv) {
     const name = label(r);
@@ -311,7 +311,9 @@ export async function runBrain(db, { today = todayLocal(), store = STORE } = {})
   const num = async (k, d) => parseFloat(await getSetting(db, k, String(d))) || d;
   const target = await num('margin_target', 0.35);
   const targets = { beer: await num('margin_target_beer', 0.20), wine: await num('margin_target_wine', 0.30), other: await num('margin_target_other', 0.30) };
-  const ctx = { today, target, targets, store };
+  // Register amounts include sales tax at Discount Liquor (7%); pilot stores' amounts are already before tax (0).
+  const tax = parseFloat(await getSetting(db, 'sales_tax_in_amounts', String(TAX)));
+  const ctx = { today, target, targets, store, tax: Number.isFinite(tax) ? tax : TAX };
   const found = [];
   const errors = [];
   for (const [name, fn] of Object.entries(CHECKS)) {
@@ -402,7 +404,7 @@ export async function decide(db, id, decision, store = STORE) {
 }
 
 // The morning brief: the few findings worth acting on today, as Telegram HTML.
-export async function briefText(db, { max = 6, store = STORE, engine, maxSeverity = 2 } = {}) {
+export async function briefText(db, { max = 6, store = STORE, engine, maxSeverity = 2, more = 'in the dashboard (Brain tab)' } = {}) {
   const list = (await listFindings(db, { status: 'open', limit: 50, store, engine })).filter((f) => f.severity <= maxSeverity);
   const sum = await findingsSummary(db, store);
   if (!list.length) return { text: engine ? '🧠 Nothing to fix here right now. 👌' : '🧠 <b>Qilbo brain:</b> nothing new to fix today. 👌', items: [] };
@@ -414,7 +416,7 @@ export async function briefText(db, { max = 6, store = STORE, engine, maxSeverit
       : `🧠 <b>Qilbo found ${list.length} thing${list.length > 1 ? 's' : ''} to fix</b>${sum.value_open ? ` (about ${money(sum.value_open)} a month at stake)` : ''}:`,
     '',
     ...lines,
-    list.length > max ? `\n<i>…and ${list.length - max} more in the dashboard (Brain tab).</i>` : '',
+    list.length > max ? `\n<i>…and ${list.length - max} more ${more}.</i>` : '',
     sum.verified ? `\n✅ ${sum.verified} fix${sum.verified > 1 ? 'es' : ''} verified so far.` : '',
   ].filter((l) => l !== '').join('\n');
   return { text, items: top };

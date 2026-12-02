@@ -11,6 +11,15 @@ binding = "DB"
 database_name = "discount-liquor"
 database_id = "6c243ecc-4805-49f3-b0f0-6a4b5504bcd0"
 
+# Phase B: each pilot store's own database (products, sales, invoices, findings), one SQLite Durable Object per store
+[[durable_objects.bindings]]
+name = "STORE_DATA"
+class_name = "StoreData"
+
+[[migrations]]
+tag = "v1-store-data"
+new_sqlite_classes = ["StoreData"]
+
 # Invoice PDFs/photos and product images stored in Cloudflare R2
 [[r2_buckets]]
 binding = "FILES"

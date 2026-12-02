@@ -21,6 +21,8 @@ import { labelPdf, findLabelItems, labelDate } from './labels.js';
 import { checkPrices, alertText, alertButtons, decideAlert } from './pricewatch.js';
 import { PER_PAGE, parseLine, splitList, resolveLine, getList, saveList, addToList, savePick, takePick, listItems, pagesLeft } from './labellist.js';
 import { KINDS, linkChat, storeByChat, saveStoreFile, setFileKind, onboarding, checklistText, ensureToken, setupUrl, pctOf } from './intake.js';
+import { processStoreFile, afterFile } from './storeproc.js';
+import { storeCall } from './storedata.js';
 import { stageInvoice, postInvoice, ingestSalesCsv, dateFromFilename } from './ingest.js';
 
 const API = (env, m) => `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${m}`;
@@ -780,6 +782,7 @@ async function storeFile(env, st, msg) {
   if (!r.ok) return send(env, chatId, '⚠️ ' + esc(r.error));
   const ob = await onboarding(env.DB, st);
   await send(env, chatId, r.kind === 'other' ? `Got it 👍 What is this file?` : savedLine(r, ob), { reply_markup: kindButtons(r.id, r.kind) });
+  if (r.kind !== 'other') await readIntoStore(env, st, r.id, bytes);
   // Tell the Qilbo owner once a day per store that files are coming in
   const key = `intake_seen_${st.id}`, today = todayLocal();
   if (env.OWNER_CHAT_ID && (await getSetting(env.DB, key, '')) !== today) {
@@ -792,14 +795,40 @@ async function storeButton(env, q) {
   const chatId = q.message?.chat?.id;
   await tg(env, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
   const st = await storeByChat(env.DB, chatId);
+  if (!st) return;
+  // A finding in the store's own brief: sf:<storeId>:<findingId>:a|s
+  const fm = String(q.data || '').match(/^sf:(\d+):(\d+):([as])$/);
+  if (fm) {
+    if (Number(fm[1]) !== st.id) return;
+    try {
+      await storeCall(env, st, 'decide', { id: Number(fm[2]), decision: fm[3] === 'a' ? 'approve' : 'skip' });
+      return send(env, chatId, fm[3] === 'a' ? '✅ Marked done. Qilbo will check tomorrow that it’s fixed.' : '⏭ Skipped. It won’t come back unless something changes.');
+    } catch (e) {
+      return send(env, chatId, '⚠️ ' + esc(e.message || e));
+    }
+  }
   const m = String(q.data || '').match(/^sk:(\d+):(\w+)$/);
-  if (!st || !m) return;
+  if (!m) return;
   try {
+    const before = await env.DB.prepare('SELECT kind, status FROM store_files WHERE id=? AND store_id=?').bind(Number(m[1]), st.id).first();
     const f = await setFileKind(env.DB, st.id, Number(m[1]), m[2]);
     const ob = await onboarding(env.DB, st);
     await tg(env, 'editMessageText', { chat_id: chatId, message_id: q.message.message_id, text: savedLine(f, ob), reply_markup: kindButtons(f.id, f.kind) });
+    // read it now that we know what it is (once: a file already read isn't read again)
+    if (before && before.status !== 'processed' && f.kind !== 'other') await readIntoStore(env, st, f.id);
   } catch (e) {
     return send(env, chatId, '⚠️ ' + esc(e.message || e));
+  }
+}
+
+// Read a store's file into its own database and report back in the store's chat.
+async function readIntoStore(env, st, fileId, bytes = null) {
+  if (!env.STORE_DATA) return;
+  try {
+    const r = await processStoreFile(env, st, fileId, { bytes });
+    await afterFile(env, st, r, send);
+  } catch (e) {
+    console.error('store file read failed', st.code, fileId, e);
   }
 }
 

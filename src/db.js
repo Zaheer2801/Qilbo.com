@@ -239,7 +239,7 @@ export async function adjust(db, productId, delta, reason) {
 
 // Complete inventory query with 6 statuses:
 // OUT, REORDER, OVERSTOCK, NOT SELLING (0 in 60d), NOT COUNTED, OK
-export async function inventory(db, { category, subCategory, distributor, brand, status, isTopShelf, onlyTracked = true, start, end, days = 30 } = {}) {
+export async function inventory(db, { category, subCategory, distributor, brand, status, isTopShelf, onlyTracked = true, start, end, days = 30, tax = TAX } = {}) {
   const toDate = end || todayLocal();
   const fromDate = start || addDays(toDate, -days);
   const from60 = addDays(todayLocal(), -60);
@@ -322,7 +322,7 @@ export async function inventory(db, { category, subCategory, distributor, brand,
     const profitPerBottle = (r.price != null && r.cost != null) ? +(r.price - r.cost).toFixed(2) : null;
     const marginPct = (r.price && r.cost && r.price > 0) ? +(((r.price - r.cost) / r.price) * 100).toFixed(1) : null;
 
-    const avgPrice = sRange.q ? sRange.a / sRange.q / (1 + TAX) : (r.price || null);
+    const avgPrice = sRange.q ? sRange.a / sRange.q / (1 + tax) : (r.price || null);
     const displayPrice = r.price != null ? `${r.price_source === 'estimated' ? '~' : ''}$${Number(r.price).toFixed(2)}${r.price_warning ? ' (price changed?)' : ''}` : null;
 
     out.push({
@@ -349,7 +349,7 @@ export async function inventory(db, { category, subCategory, distributor, brand,
       arithmetic: r.arithmetic,
       needs_count: r.needs_count,
       sold_range: sRange.q,
-      sales_range_amount: +(sRange.a / (1 + TAX)).toFixed(2), // pre-tax sales $ in range
+      sales_range_amount: +(sRange.a / (1 + tax)).toFixed(2), // pre-tax sales $ in range
       sold30: sRange.q,
       sold60: q60,
       last_sold: sRange.last,
