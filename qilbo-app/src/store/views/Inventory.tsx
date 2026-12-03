@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
-import { Package, Upload, AlertTriangle, CircleDollarSign, Moon, Download, ArrowUpDown } from "lucide-react";
-import { storeApi, type InventoryView, type InvItem } from "../api";
+import { Package, AlertTriangle, CircleDollarSign, Moon, Download, ArrowUpDown } from "lucide-react";
+import { storeApi, type Me, type InventoryView, type InvItem } from "../api";
 import { Button, Chip, cx } from "../ui";
+import GetData from "./GetData";
 import { useLoad, Panel, Stat, MarginPill, Loading, ErrorBox, Empty, Search, usd, num, day } from "./common";
 
 type Filter = "all" | "under" | "loss" | "no_cost" | "not_selling" | "selling";
 type Sort = "sales" | "margin" | "name";
 const GOAL_LABEL: Record<string, string> = { spirits: "Liquor", beer: "Beer", wine: "Wine", other: "Other" };
 
-export default function Inventory({ onUpload }: { onUpload: () => void }) {
+export default function Inventory({ onUpload, me, onConnections, reloadMe }: { onUpload: () => void; me: Me; onConnections: () => void; reloadMe: () => void }) {
   const { data, error, loading, reload } = useLoad<InventoryView>(() => storeApi.inventory());
   const [filter, setFilter] = useState<Filter>("all");
   const [cat, setCat] = useState("");
@@ -33,7 +34,7 @@ export default function Inventory({ onUpload }: { onUpload: () => void }) {
     return (
       <Empty icon={<Package className="w-5 h-5" />} title="No items yet"
         body="Export your item list from your POS (CSV or Excel, with cost and price if you have them). Qilbo checks every item against your margin goals and shows what to fix.">
-        <Button onClick={onUpload}><Upload className="w-4 h-4" /> Upload your item list</Button>
+        <GetData me={me} kind="items" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
       </Empty>
     );
 

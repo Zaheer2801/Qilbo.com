@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Receipt, Upload, TrendingUp, TrendingDown, Truck, X, FileText, Link2 } from "lucide-react";
-import { storeApi, type InvoicesView, type InvoiceDetail } from "../api";
-import { Button, cx } from "../ui";
+import { Receipt, TrendingUp, TrendingDown, Truck, X, FileText, Link2 } from "lucide-react";
+import { storeApi, type Me, type InvoicesView, type InvoiceDetail } from "../api";
+import { cx } from "../ui";
+import GetData from "./GetData";
 import { useLoad, Panel, Stat, Bars, MarginPill, Loading, ErrorBox, Empty, Search, usd, usd0, num, day } from "./common";
 
-export default function Invoices({ onUpload, target = 0.35 }: { onUpload: () => void; target?: number }) {
+export default function Invoices({ onUpload, target = 0.35, me, onConnections, reloadMe }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void }) {
   const { data, error, loading, reload } = useLoad<InvoicesView>(() => storeApi.invoices());
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<number | null>(null);
@@ -19,7 +20,7 @@ export default function Invoices({ onUpload, target = 0.35 }: { onUpload: () => 
     return (
       <Empty icon={<Receipt className="w-5 h-5" />} title="No invoices yet"
         body="Send a photo or PDF of a distributor invoice, forward the invoice email, or let Qilbo read them from Gmail. Each one updates your costs, and you’ll see spend by distributor and every cost change here.">
-        <Button onClick={onUpload}><Upload className="w-4 h-4" /> Upload an invoice</Button>
+        <GetData me={me} kind="invoices" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
       </Empty>
     );
 

@@ -1,13 +1,14 @@
 import { useRef, useState } from "react";
-import { BarChart3, DollarSign, Percent, ShoppingBag, Upload, Info } from "lucide-react";
-import { storeApi, type SalesView } from "../api";
-import { Button, Segmented, cx } from "../ui";
+import { BarChart3, DollarSign, Percent, ShoppingBag, Info } from "lucide-react";
+import { storeApi, type Me, type SalesView } from "../api";
+import { Segmented, cx } from "../ui";
+import GetData from "./GetData";
 import { useLoad, Panel, Stat, LineChart, Bars, MarginPill, Loading, ErrorBox, Empty, usd, usd0, pct, num, day } from "./common";
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 type Span = "7" | "30" | "90";
 
-export default function Sales({ onUpload, target = 0.35 }: { onUpload: () => void; target?: number }) {
+export default function Sales({ onUpload, target = 0.35, me, onConnections, reloadMe }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void }) {
   const [span, setSpan] = useState<Span>("30");
   const latest = useRef<string | null>(null);
   const { data, error, loading, reload } = useLoad<SalesView>(async () => {
@@ -27,7 +28,7 @@ export default function Sales({ onUpload, target = 0.35 }: { onUpload: () => voi
     return (
       <Empty icon={<BarChart3 className="w-5 h-5" />} title="No sales yet"
         body="Send your daily sales report from your POS (item sales by day). Each day you send fills in this page: totals, best sellers, margin and how each weekday does.">
-        <Button onClick={onUpload}><Upload className="w-4 h-4" /> Upload a sales report</Button>
+        <GetData me={me} kind="sales" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
       </Empty>
     );
 

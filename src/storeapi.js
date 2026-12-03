@@ -133,6 +133,11 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
   // Google sends the owner back here after "Connect Gmail" (no session needed: the state is signed)
   if (p === '/api/store/gmail/callback' && m === 'GET') {
     const r = await gmailCallback(env, url);
+    // Look in the inbox right away (last 45 days), so the dashboard fills in without waiting for the hourly check.
+    if (r.ok && r.store_id) {
+      const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(r.store_id).first();
+      if (st) ctx?.waitUntil?.(gmailSync(env, st, { send, days: 45, max: 40 }).catch((e) => console.error('first gmail sync', e)));
+    }
     return Response.redirect(`${url.origin}/start/${r.back || 'app'}?gmail=${r.ok ? 'connected' : 'error'}${r.ok ? '' : '&why=' + encodeURIComponent(r.error || '')}`, 302);
   }
 
@@ -288,7 +293,9 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
   }
   if (p === '/api/store/gmail/sync' && m === 'POST') {
     const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
-    return json(await gmailSync(env, st, { send }));
+    const b = await body();
+    const days = Math.min(90, Math.max(1, Number(b.days) || 14));
+    return json(await gmailSync(env, st, { send, days, max: days > 14 ? 40 : 25 }));
   }
   if (p === '/api/store/gmail/disconnect' && m === 'POST') {
     await db.prepare("UPDATE store_connections SET status='disconnected', secret=NULL WHERE store_id=? AND kind='gmail'").bind(u.store_id).run();

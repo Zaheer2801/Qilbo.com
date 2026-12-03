@@ -181,11 +181,11 @@ assert.notEqual(conn.secret, 'RT-secret', 'refresh token encrypted');
 assert.equal(await unseal(env, conn.secret), 'RT-secret');
 assert.notEqual(await seal(env, 'x'), await seal(env, 'x'), 'random IV');
 
-// sync: the invoice PDF and the sales CSV are filed once each
+// connecting runs a first sync right away: the invoice PDF and the sales CSV are filed once each
 res = await call('/api/store/gmail/sync', { method: 'POST' });
 let sy = await res.json();
 assert.equal(sy.ok, true);
-assert.equal(sy.saved, 2);
+assert.equal(sy.saved, 0, 'the first sync after connecting already pulled them');
 const files = raw.prepare('SELECT kind, source, source_ref, report_date, file_name FROM store_files WHERE store_id=? ORDER BY id').all(store.id);
 assert.deepEqual(files.map((f) => [f.kind, f.source]), [['invoice', 'gmail'], ['sales', 'gmail']]);
 assert.equal(files[1].report_date, '2026-12-01');
@@ -222,3 +222,11 @@ assert.equal((await call('/api/store/me', { keep: false })).status, 401);
 assert.match(summaryText({ name: 'A', code: 'QLB-1' }, {}), /A<\/b> \(QLB-1\) finished onboarding/);
 
 console.log('storeapi.test.js: all passed');
+
+// The owner's own inbox is never searched as a sender; the POS's report sender is.
+{
+  const q = gmailQuery({ pos: { name: 'NRS' }, sales: { source: 'email', email: 'owner@gmail.com' }, inbox: { email: 'owner@gmail.com' } }, 14);
+  assert.match(q, /from:\(no-reply@nrsplus\.com\)/);
+  assert.doesNotMatch(q, /owner@gmail\.com/);
+  console.log('gmail query: own inbox left out, NRS sender in');
+}

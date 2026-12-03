@@ -225,9 +225,9 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
             </>
           )}
 
-          {tab === "sales" && <Sales onUpload={() => open("uploads")} target={target} />}
-          {tab === "invoices" && <Invoices onUpload={() => open("uploads")} target={target} />}
-          {tab === "inventory" && <Inventory onUpload={() => open("uploads")} />}
+          {tab === "sales" && <Sales onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
+          {tab === "invoices" && <Invoices onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
+          {tab === "inventory" && <Inventory onUpload={() => open("uploads")} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
           {tab === "brain" && <Brain ready={salesDays >= 7 && hasItems} />}
           {tab === "uploads" && <UploadCard me={me} reload={reload} big />}
 

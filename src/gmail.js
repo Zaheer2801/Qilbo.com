@@ -64,7 +64,7 @@ export async function gmailCallback(env, url) {
   await env.DB.prepare(`INSERT INTO store_connections(store_id, kind, account, secret, status, note) VALUES (?, 'gmail', ?, ?, 'connected', NULL)
       ON CONFLICT(store_id, kind) DO UPDATE SET account=excluded.account, secret=excluded.secret, status='connected', note=NULL`)
     .bind(Number(storeId), account, await seal(env, tok.refresh_token)).run();
-  return { ok: true, back: backTo, account };
+  return { ok: true, back: backTo, account, store_id: Number(storeId) };
 }
 
 async function accessToken(env, conn) {
@@ -77,9 +77,21 @@ async function accessToken(env, conn) {
   return t.access_token;
 }
 
-// The Gmail search: attachments that look like invoices/sales reports, or anything from the senders the owner named.
+// Who sends each POS's daily report by email (checked against real reports). More get added as stores join.
+export const POS_SENDERS = { NRS: ['no-reply@nrsplus.com'] };
+export const posSenders = (answers = {}) => POS_SENDERS[String(answers.pos?.name || '').trim()] || [];
+const ownEmails = (answers = {}) => new Set([answers.inbox?.email, answers.notify?.email].filter(Boolean).map((e) => String(e).toLowerCase()));
+// Where sales reports come from: the POS's sender, plus the address the owner gave if it isn't his own inbox.
+export function salesSenders(answers = {}) {
+  const own = ownEmails(answers), given = String(answers.sales?.email || '').toLowerCase();
+  return [...posSenders(answers), ...(given && !own.has(given) ? [given] : [])];
+}
+
+// The Gmail search: attachments that look like invoices/sales reports, or anything from the POS or the distributors.
+// The store's own addresses are left out: "from me" would match every file the owner ever sent.
 export function gmailQuery(answers = {}, days = 14) {
-  const senders = [...new Set([answers.sales?.email, ...(answers.invoices?.distributors || []).map((d) => d.email)].filter(Boolean))];
+  const senders = [...new Set([...salesSenders(answers), ...(answers.invoices?.distributors || []).map((d) => d.email)].filter(Boolean))]
+    .filter((e) => !ownEmails(answers).has(String(e).toLowerCase()));
   const words = '(invoice OR invoices OR statement OR bill OR receipt OR "delivery" OR "sales report" OR "daily sales" OR "z report" OR "item sales")';
   const files = '(filename:pdf OR filename:csv OR filename:xlsx OR filename:jpg OR filename:jpeg OR filename:png)';
   const who = senders.length ? ` OR from:(${senders.join(' OR ')})` : '';
@@ -109,7 +121,7 @@ export async function gmailSync(env, store, { send = null, days = 14, max = 25 }
   }
   const api = (path) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + path, { headers: { authorization: 'Bearer ' + token } }).then((r) => r.json());
   const list = await api('messages?maxResults=' + max + '&q=' + encodeURIComponent(gmailQuery(answers, days)));
-  const salesFrom = String(answers.sales?.email || '').toLowerCase();
+  const posFrom = salesSenders(answers).map((e) => e.toLowerCase());
   let found = 0, saved = 0;
   const results = [];
   for (const { id } of list.messages || []) {
@@ -123,7 +135,7 @@ export async function gmailSync(env, store, { send = null, days = 14, max = 25 }
       const data = await api(`messages/${id}/attachments/${a.id}`);
       if (!data.data) continue;
       const bytes = unb64u(data.data);
-      const hint = (salesFrom && from.includes(salesFrom)) || /sales|z.?report/i.test(subject) ? 'sales' : guessKind(a.name, a.mime) === 'other' ? 'invoice' : '';
+      const hint = posFrom.some((e) => from.includes(e)) || /sales report|daily sales|item sales|z.?report/i.test(subject) ? 'sales' : guessKind(a.name, a.mime) === 'other' ? 'invoice' : '';
       const date = new Date(Number(msg.internalDate || Date.now())).toISOString().slice(0, 10);
       const r = await saveStoreFile(env, store, { bytes, name: a.name, mime: a.mime, kind: hint, source: 'gmail', date: hint === 'sales' ? date : null });
       if (!r.ok) continue;
