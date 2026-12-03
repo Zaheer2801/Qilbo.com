@@ -95,7 +95,9 @@ export function gmailQuery(answers = {}, days = 14) {
   const words = '(invoice OR invoices OR statement OR bill OR receipt OR "delivery" OR "sales report" OR "daily sales" OR "z report" OR "item sales")';
   const files = '(filename:pdf OR filename:csv OR filename:xlsx OR filename:jpg OR filename:jpeg OR filename:png)';
   const who = senders.length ? ` OR from:(${senders.join(' OR ')})` : '';
-  return `has:attachment newer_than:${days}d ${files} (${words}${who}) -in:chats`;
+  const m = answers.sales?.match;
+  const own = m && (m.from || m.subject) ? ` OR (${[m.from ? `from:(${m.from})` : '', m.subject ? `subject:("${m.subject}")` : ''].filter(Boolean).join(' ')})` : '';
+  return `has:attachment newer_than:${days}d ${files} (${words}${who}${own}) -in:chats`;
 }
 
 function attachments(part, out = []) {
@@ -138,8 +140,12 @@ async function gmailFor(env, store) {
   return { conn, answers, api };
 }
 
-const isSalesMail = (answers, from, subject) =>
-  salesSenders(answers).some((e) => from.includes(e.toLowerCase())) || /sales report|daily sales|item sales|z.?report/i.test(subject);
+// The owner's own rule wins: "from X" and/or "subject has Y". Without one, the POS sender or usual report words.
+const isSalesMail = (answers, from, subject) => {
+  const m = answers.sales?.match;
+  if (m && (m.from || m.subject)) return (!m.from || from.includes(m.from.toLowerCase())) && (!m.subject || subject.toLowerCase().includes(m.subject.toLowerCase()));
+  return salesSenders(answers).some((e) => from.includes(e.toLowerCase())) || /sales report|daily sales|item sales|z.?report/i.test(subject);
+};
 
 // File every useful attachment of one email once (exactly like an upload). onlySales: skip anything that isn't a
 // sales report; range: only reports dated inside [from, to].
@@ -193,6 +199,11 @@ export async function gmailSync(env, store, { send = null, days = 14, max = 25 }
 // step 2 reads them a few at a time so a year of reports never hits a time limit.
 const gday = (d, add = 0) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + add); return t.toISOString().slice(0, 10).replace(/-/g, '/'); };
 export function salesRangeQuery(answers, from, to) {
+  const m = answers.sales?.match;
+  if (m && (m.from || m.subject)) {
+    const parts = [m.from ? `from:(${m.from})` : '', m.subject ? `subject:("${m.subject}")` : ''].filter(Boolean).join(' ');
+    return `has:attachment after:${gday(from, -1)} before:${gday(to, 2)} ${parts} -in:chats`;
+  }
   const senders = salesSenders(answers);
   const words = 'subject:("daily sales" OR "sales report" OR "item sales" OR "z report")';
   const who = senders.length ? `from:(${senders.join(' OR ')}) OR ` : '';
@@ -214,6 +225,42 @@ export async function gmailSalesScan(env, store, { from, to }) {
   }
   return { ok: true, ids, account: g.conn.account, more: !!page && ids.length >= 600 };
 }
+// The part of a subject that stays the same every day: "Daily Sales Report Oct 19, 2026 for X (1)" -> "Daily Sales Report".
+export function subjectPattern(subject = '') {
+  const s = String(subject).replace(/^(re|fwd?):\s*/i, '');
+  const cut = s.search(/([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})|(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})|(\d{4}-\d{2}-\d{2})/);
+  const head = (cut > 0 ? s.slice(0, cut) : s).replace(/["()]/g, ' ').replace(/[-–:|#]+\s*$/, '').replace(/\s+/g, ' ').trim();
+  return head.slice(0, 100);
+}
+
+// Recent emails with an attached file that could be a sales report, for the owner to point at.
+export async function gmailSamples(env, store) {
+  const g = await gmailFor(env, store);
+  if (g.error) return { ok: false, error: g.error };
+  const senders = salesSenders(g.answers);
+  const who = senders.length ? ` OR from:(${senders.join(' OR ')})` : '';
+  const q = `has:attachment newer_than:60d (filename:csv OR filename:xlsx OR filename:xls OR filename:pdf OR filename:txt) (subject:(sales OR report OR "z report" OR daily OR summary)${who}) -in:chats`;
+  const list = await g.api('messages?maxResults=12&q=' + encodeURIComponent(q));
+  const out = [];
+  for (const { id } of list.messages || []) {
+    const msg = await g.api(`messages/${id}?format=full`);
+    const fromRaw = header(msg, 'from');
+    const email = (fromRaw.match(/<([^>]+)>/)?.[1] || fromRaw).trim().toLowerCase();
+    const subject = header(msg, 'subject');
+    out.push({ id, from: fromRaw.slice(0, 120), email, subject: subject.slice(0, 200), date: new Date(Number(msg.internalDate || 0)).toISOString().slice(0, 10),
+      files: attachments(msg.payload).map((a) => a.name).slice(0, 3), pattern: subjectPattern(subject) });
+  }
+  // group: one row per sender + subject pattern, newest first, with how many of them there are
+  const groups = new Map();
+  for (const x of out) {
+    const k = x.email + '|' + x.pattern.toLowerCase();
+    const gr = groups.get(k) || { ...x, count: 0 };
+    gr.count++;
+    groups.set(k, gr);
+  }
+  return { ok: true, account: g.conn.account, samples: [...groups.values()], match: g.answers.sales?.match || null };
+}
+
 export async function gmailSalesBatch(env, store, { ids, from, to }) {
   const g = await gmailFor(env, store);
   if (g.error) return { ok: false, error: g.error };

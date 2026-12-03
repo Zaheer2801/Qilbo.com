@@ -43,6 +43,11 @@ globalThis.fetch = async (url, opt = {}) => {
   }
   if (url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?')) {
     const q = new URL(url).searchParams.get('q');
+    if (q.includes('newer_than:60d')) return Response.json({ messages: [{ id: 'm3' }, { id: 'm4' }] });
+    if (q.includes('after:') && q.includes('subject:("Daily Sales Report")')) {
+      assert.match(q, /from:\(reports@clover\.com\) subject:\("Daily Sales Report"\)/, 'the owner\'s own rule is used');
+      return Response.json({ messages: [{ id: 'm3' }] });
+    }
     if (q.includes('after:')) {
       assert.match(q, /after:2026\/11\/27 before:2026\/12\/02/, 'range search looks one day past the end');
       return Response.json({ messages: [{ id: 'm3' }, { id: 'm4' }, { id: 'm5' }] });
@@ -237,6 +242,17 @@ assert.equal(me.files.counts.invoice, 1);
   assert.equal((await r.json()).results[0].files[0].status, 'already');
   r = await call('/api/store/gmail/import/scan', { method: 'POST', body: { from: '2026-12-05', to: '2026-11-01' } });
   assert.equal(r.status, 400);
+  // the owner points at a recent email: sender + the part of the subject that stays the same
+  r = await call('/api/store/gmail/samples');
+  const sm = await r.json();
+  assert.equal(sm.samples.length, 1, 'two daily reports with the same pattern become one row');
+  assert.equal(sm.samples[0].pattern, 'Daily Sales Report');
+  assert.equal(sm.samples[0].email, 'reports@clover.com');
+  assert.equal(sm.samples[0].count, 2);
+  r = await call('/api/store/gmail/import/scan', { method: 'POST', body: { from: '2026-11-28', to: '2026-11-30', match: { from: 'reports@clover.com', subject: 'Daily Sales Report' } } });
+  assert.deepEqual((await r.json()).ids, ['m3']);
+  const saved = JSON.parse(raw.prepare('SELECT onboarding FROM stores WHERE id=?').get(store.id).onboarding);
+  assert.deepEqual(saved.sales.match, { from: 'reports@clover.com', subject: 'Daily Sales Report' });
   console.log('gmail import by dates ok');
 }
 

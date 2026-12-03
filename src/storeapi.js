@@ -3,7 +3,7 @@
 import { ensureToken, storeEmail, setupUrl, saveStoreFile, onboarding as fileProgress, recentFiles } from './intake.js';
 import { storeCall } from './storedata.js';
 import { processStoreFile, afterFile } from './storeproc.js';
-import { gmailStartUrl, gmailCallback, gmailSync, gmailReady, gmailSalesScan, gmailSalesBatch } from './gmail.js';
+import { gmailStartUrl, gmailCallback, gmailSync, gmailReady, gmailSalesScan, gmailSalesBatch, gmailSamples } from './gmail.js';
 
 const enc = new TextEncoder();
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -41,7 +41,11 @@ export function cleanSection(name, a = {}) {
       name: one(a.name, OPTIONS.pos), other: clean(a.other, 60),
       export_items: one(a.export_items, ['yes', 'no', 'not_sure']), back_office: one(a.back_office, ['yes', 'no', 'not_sure']),
     };
-    case 'sales': return { source: one(a.source, OPTIONS.sales_sources), email: mail(a.email), when: clean(a.when, 40) };
+    case 'sales': return {
+      source: one(a.source, OPTIONS.sales_sources), email: mail(a.email), when: clean(a.when, 40),
+      // how to spot the report emails in Gmail: who sends them and words in the subject
+      ...(a.match && (a.match.from || a.match.subject) ? { match: { from: mail(a.match.from), subject: clean(String(a.match.subject || '').replace(/["()]/g, ' '), 100) } } : {}),
+    };
     case 'invoices': return {
       distributors: (Array.isArray(a.distributors) ? a.distributors : []).slice(0, 20).map((d) => ({
         name: OPTIONS.distributors.includes(d?.name) ? d.name : clean(d?.name, 60),
@@ -293,10 +297,28 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     const days = Math.min(90, Math.max(1, Number(b.days) || 14));
     return json(await gmailSync(env, st, { send, days, max: days > 14 ? 40 : 25 }));
   }
+  // Recent emails that might be the daily sales report, so the owner can point at the right one.
+  if (p === '/api/store/gmail/samples' && m === 'GET') {
+    const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
+    const r = await gmailSamples(env, st);
+    return json(r, r.ok ? 200 : 400);
+  }
   // Bring in past sales reports from Gmail for the dates the owner picks: find the emails, then read them in small batches.
   if (p.startsWith('/api/store/gmail/import/') && m === 'POST') {
-    const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
+    let st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
     const b = await body();
+    // the owner told us how to spot the report emails: keep it (also used by the hourly check)
+    if (b.match && (b.match.from || b.match.subject)) {
+      let ans = {};
+      try { ans = JSON.parse(st.onboarding || '{}'); } catch { ans = {}; }
+      const em = String(b.match.from || '').trim().toLowerCase();
+      const match = { from: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) ? em.slice(0, 120) : '', subject: String(b.match.subject || '').replace(/["()]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) };
+      if (match.from || match.subject) {
+        ans.sales = { ...(ans.sales || {}), match };
+        await db.prepare('UPDATE stores SET onboarding=? WHERE id=?').bind(JSON.stringify(ans), st.id).run();
+        st = { ...st, onboarding: JSON.stringify(ans) };
+      }
+    }
     const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
     const from = ymd(b.from), to = ymd(b.to);
     if (!from || !to || from > to) return json({ ok: false, error: 'Pick a start and end date' }, 400);
