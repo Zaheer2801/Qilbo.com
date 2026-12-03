@@ -2,11 +2,11 @@
 import { useState } from "react";
 import { Upload, Send, Mail, Loader2, Check, RefreshCw, Copy as CopyIcon } from "lucide-react";
 import { storeApi, type Me } from "../api";
+import { posLabel } from "../GmailImport";
 import { Button, cx } from "../ui";
 
 type Kind = "sales" | "invoices" | "items";
 const WHAT: Record<Kind, string> = { sales: "daily sales reports", invoices: "distributor invoices", items: "item list" };
-const POS_REPORT: Record<string, string> = { NRS: "the NRS “Daily Sales Report” emails (from no-reply@nrsplus.com)" };
 
 function Option({ icon, title, sub, children, tone }: { icon: React.ReactNode; title: string; sub: React.ReactNode; children?: React.ReactNode; tone?: "good" }) {
   return (
@@ -28,9 +28,11 @@ export default function GetData({ me, kind, onUpload, onConnections, reload, onI
   const [msg, setMsg] = useState<string | null>(null);
   const a = me.onboarding.answers;
   const gmail = me.channels.gmail?.status === "connected" ? me.channels.gmail : null;
-  const pos = a.pos?.name || me.store.pos || "";
+  const m = a.sales?.match;
   const lookFor = kind === "sales"
-    ? POS_REPORT[pos] || `emails with a sales report attached${pos ? ` from ${pos}` : ""}`
+    ? m && (m.from || m.subject)
+      ? `emails${m.from ? ` from ${m.from}` : ""}${m.subject ? ` with “${m.subject}” in the subject` : ""}`
+      : `the daily sales report ${posLabel(a.pos?.name || me.store.pos)} emails you (tap “Bring in past reports” to show Qilbo which email it is)`
     : `emails from ${(a.invoices?.distributors || []).filter((d) => d.method === "email").map((d) => d.name).join(", ") || "your distributors"} with an invoice attached`;
 
   const check = async () => {

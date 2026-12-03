@@ -3,7 +3,7 @@ export type Distributor = { name: string; method: "paper" | "email" | "portal" |
 export type Answers = {
   store?: { name?: string; type?: string | null; address?: string; city?: string; state?: string; zip?: string; phone?: string; registers?: number; open?: string; close?: string };
   pos?: { name?: string | null; other?: string; export_items?: string | null; back_office?: string | null };
-  sales?: { source?: string | null; email?: string; when?: string };
+  sales?: { source?: string | null; email?: string; when?: string; match?: { from: string; subject: string } };
   invoices?: { distributors?: Distributor[] };
   inbox?: { email?: string; provider?: string | null; choice?: string | null };
   notify?: { channels?: string[]; email?: string; topics?: string[]; brief_time?: string };
@@ -46,9 +46,10 @@ export const storeApi = {
     return req<{ id: number; kind: string }>("/api/store/upload", { method: "POST", body: fd });
   },
   gmailSync: (days?: number) => req<{ saved: number; found: number; results?: { file: string; kind: string; status: string }[] }>("/api/store/gmail/sync", { method: "POST", body: JSON.stringify({ days }) }),
-  importScan: (from: string, to: string) => req<{ ids: string[]; account: string; more: boolean }>("/api/store/gmail/import/scan", { method: "POST", body: JSON.stringify({ from, to }) }),
-  importBatch: (from: string, to: string, ids: string[]) =>
-    req<{ results: { id: string; subject?: string; date: string | null; skipped?: string; error?: string; files: { file: string; status: string; saved?: boolean }[] }[] }>("/api/store/gmail/import/batch", { method: "POST", body: JSON.stringify({ from, to, ids }) }),
+  gmailSamples: () => req<{ account: string; samples: GmailSample[]; match: ReportMatch | null }>("/api/store/gmail/samples"),
+  importScan: (from: string, to: string, match?: ReportMatch) => req<{ ids: string[]; account: string; more: boolean }>("/api/store/gmail/import/scan", { method: "POST", body: JSON.stringify({ from, to, match }) }),
+  importBatch: (from: string, to: string, ids: string[], match?: ReportMatch) =>
+    req<{ results: { id: string; subject?: string; date: string | null; skipped?: string; error?: string; files: { file: string; status: string; saved?: boolean }[] }[] }>("/api/store/gmail/import/batch", { method: "POST", body: JSON.stringify({ from, to, ids, match }) }),
   gmailDisconnect: () => req<object>("/api/store/gmail/disconnect", { method: "POST" }),
   sales: (start?: string, end?: string) => req<SalesView>(`/api/store/view/sales${start && end ? `?start=${start}&end=${end}` : ""}`),
   invoices: () => req<InvoicesView>("/api/store/view/invoices"),
@@ -58,6 +59,9 @@ export const storeApi = {
   decide: (id: number, decision: "approve" | "skip" | "reopen") => req<object>("/api/store/brain/decide", { method: "POST", body: JSON.stringify({ id, decision }) }),
   runBrain: () => req<object>("/api/store/brain/run", { method: "POST" }),
 };
+
+export type ReportMatch = { from: string; subject: string };
+export type GmailSample = { id: string; from: string; email: string; subject: string; date: string; files: string[]; pattern: string; count: number };
 
 // ---------- the store's screens ----------
 type Totals = { sales: number; items: number; days: number; costed_sales: number; cost: number; profit: number; margin: number | null; coverage: number };

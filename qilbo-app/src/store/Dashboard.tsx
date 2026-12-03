@@ -247,6 +247,13 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
                   <>
                     <div className="text-[13px]">Connected as <b>{gmail.account}</b>{gmail.last_sync ? ` · last checked ${gmail.last_sync}` : ""}</div>
                     {gmail.note && <div className="text-[12px] text-[#9A9BA1]">{gmail.note}</div>}
+                    <div className="p-3 rounded-xl bg-[#F7F7F8] dark:bg-white/[0.03] text-[13px]">
+                      <div className="text-[12px] font-medium text-[#74757B] mb-0.5">How Qilbo finds your sales reports</div>
+                      {a.sales?.match && (a.sales.match.from || a.sales.match.subject) ? (
+                        <span>Emails{a.sales.match.from ? <> from <b>{a.sales.match.from}</b></> : null}{a.sales.match.subject ? <> with “<b>{a.sales.match.subject}</b>” in the subject</> : null}.</span>
+                      ) : <span className="text-[#74757B]">Not set yet. Show Qilbo which email is your sales report.</span>}
+                      <button onClick={() => setImporting(true)} className="ml-2 text-accent font-medium">{a.sales?.match ? "Change" : "Set it"}</button>
+                    </div>
                     <div className="flex gap-2">
                       <Button kind="ghost" onClick={async () => { await storeApi.gmailSync(); await reload(); }}><RefreshCw className="w-4 h-4" /> Check now</Button>
                       <Button kind="ghost" onClick={async () => { await storeApi.gmailDisconnect(); await reload(); }}>Disconnect</Button>
@@ -276,7 +283,7 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
       </div>
 
       {importing && me.channels.gmail?.status === "connected" && (
-        <GmailImport me={me} onClose={() => { setImporting(false); reload(); }} onDone={(r) => { setImporting(false); setSalesRange(r); open("sales"); reload(); }} />
+        <GmailImport me={me} onSaved={reload} onClose={() => { setImporting(false); reload(); }} onDone={(r) => { setImporting(false); setSalesRange(r); open("sales"); reload(); }} />
       )}
       {/* mobile tabs */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#141519]/95 backdrop-blur border-t border-[#EAEAEC] dark:border-white/[0.06] flex overflow-x-auto no-scrollbar py-1.5 px-1">
