@@ -230,7 +230,8 @@ async function stockChecks(db, ctx) {
   const out = [];
   for (const r of inv) {
     const name = label(r);
-    if ((r.status === 'OUT' || r.status === 'REORDER') && r.per_week > 0) {
+    // A negative count means sales were missed or a delivery wasn't recorded: we don't know what's on the shelf, so no alert.
+    if ((r.status === 'OUT' || r.status === 'REORDER') && r.per_week > 0 && !r.needs_count) {
       const lostWeek = (r.per_week || 0) * (r.price || 0) * (r.status === 'OUT' ? 1 : 0.3);
       out.push({
         key: `stock:${r.status === 'OUT' ? 'out' : 'low'}:${r.id}`,

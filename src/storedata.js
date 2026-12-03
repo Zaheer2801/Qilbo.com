@@ -6,6 +6,7 @@ import { importItems, importSales, storeStats } from './storeimport.js';
 import { stageInvoice, postInvoice } from './ingest.js';
 import { runBrain, briefText, decide, findingsSummary } from './brain.js';
 import { setSetting, getSetting } from './db.js';
+import { salesView, invoicesView, invoiceDetail, inventoryView, brainView } from './storeviews.js';
 
 const clean = (a) => a.map((v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v));
 
@@ -95,6 +96,11 @@ export class StoreData {
           total: staged.total, lines: staged.lines.length, new_products: posted.new_products };
       }
       case 'stats': return { stats: await storeStats(db) };
+      case 'view_sales': return { view: await salesView(db, { start: b.start || null, end: b.end || null, goals: b.goals || {} }) };
+      case 'view_invoices': return { view: await invoicesView(db) };
+      case 'view_invoice': return { view: await invoiceDetail(db, b.id) };
+      case 'view_inventory': return { view: await inventoryView(db, b.goals || {}) };
+      case 'view_brain': return { view: await brainView(db, store) };
       case 'brain': {
         const run = await runBrain(db, { store, ...(b.today ? { today: b.today } : {}) });
         const brief = await briefText(db, { store, max: b.max || 6, more: 'next time' });

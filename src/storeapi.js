@@ -242,6 +242,34 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     return json(r, r.ok ? 200 : 400);
   }
 
+  // The store's own screens: Sales, Invoices, Inventory, Brain (read from its own database)
+  if (p.startsWith('/api/store/view/') || p.startsWith('/api/store/brain/')) {
+    if (!env.STORE_DATA) return json({ ok: false, error: 'store database not available' }, 503);
+    const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
+    const q = url.searchParams, ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
+    let og = {};
+    try { og = JSON.parse(st.onboarding || '{}').goals || {}; } catch { og = {}; }
+    const goals = { spirits: og.spirits, beer: og.beer, wine: og.wine, other: og.other };
+    try {
+      if (p === '/api/store/view/sales' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_sales', { start: ymd(q.get('start')), end: ymd(q.get('end')), goals })).view });
+      if (p === '/api/store/view/invoices' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_invoices')).view });
+      if (p === '/api/store/view/invoice' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_invoice', { id: Number(q.get('id')) })).view });
+      if (p === '/api/store/view/inventory' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_inventory', { goals })).view });
+      if (p === '/api/store/view/brain' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_brain')).view });
+      if (p === '/api/store/brain/decide' && m === 'POST') {
+        const b = await req.json().catch(() => ({}));
+        return json({ ok: true, ...(await storeCall(env, st, 'decide', { id: Number(b.id), decision: String(b.decision || '') })) });
+      }
+      if (p === '/api/store/brain/run' && m === 'POST') {
+        const r = await storeCall(env, st, 'brain');
+        return json({ ok: true, run: r.run, summary: r.summary });
+      }
+    } catch (e) {
+      return json({ ok: false, error: String(e?.message || e) }, 400);
+    }
+    return json({ ok: false, error: 'not found' }, 404);
+  }
+
   if (p === '/api/store/gmail/start' && m === 'GET') {
     const r = await gmailStartUrl(env, u, url.origin, url.searchParams.get('back') === 'onboarding' ? 'onboarding' : 'app', url.searchParams.get('hint') || '');
     if (!r.ok) return json(r, 503);

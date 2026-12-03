@@ -92,3 +92,6 @@ h1, h2, h3, h4, h5, h6 {
 .qd .bg-blue-100 { background-color: #FFE6D4; }
 .qd .bg-blue-500, .qd .hover\:bg-blue-500:hover { background-color: #F2620F; }
 .qd .ring-blue-500, .qd .focus\:ring-blue-500:focus { --tw-ring-color: #F7A46E; }
+
+.no-scrollbar{scrollbar-width:none}
+.no-scrollbar::-webkit-scrollbar{display:none}

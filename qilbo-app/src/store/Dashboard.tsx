@@ -2,20 +2,28 @@
 // What it shows right away is the setup: what's done, what's left, and how each kind of data reaches Qilbo.
 import { useRef, useState } from "react";
 import {
-  Home, Upload, Plug, Settings, LogOut, Check, Circle, Mail, Send, Monitor, Truck, Bell, ArrowRight, BarChart3, Percent, Package, Receipt,
+  Home, Upload, Plug, Settings, LogOut, Check, Circle, Mail, Send, Monitor, Truck, Bell, ArrowRight, BarChart3, Package, Receipt, Sparkles,
   FileSpreadsheet, Camera, RefreshCw, ChevronRight, Link2, Download, Printer, Smartphone, HelpCircle,
 } from "lucide-react";
 import { QilboLogo } from "../components/ui/QilboLogo";
 import { storeApi, go, type Me, type Answers } from "./api";
 import { Card, Button, Segmented, Copy, cx } from "./ui";
 import { salesLabel, methodLabel } from "./labels";
+import Sales from "./views/Sales";
+import Invoices from "./views/Invoices";
+import Inventory from "./views/Inventory";
+import Brain from "./views/Brain";
 
+type Tab = "home" | "sales" | "invoices" | "inventory" | "brain" | "uploads" | "connections";
+const TABS: Tab[] = ["home", "sales", "invoices", "inventory", "brain", "uploads", "connections"];
 const usesEmail = (a: Answers) => a.sales?.source === "email" || (a.invoices?.distributors || []).some((d) => d.method === "email");
 const fmtTime = (t?: string) => { const h = Number((t || "08:00").slice(0, 2)); return `${h > 12 ? h - 12 : h}:00 ${h >= 12 ? "PM" : "AM"}`; };
 
 export default function StoreDashboard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   const a = me.onboarding.answers;
-  const [tab, setTab] = useState<"home" | "uploads" | "connections">("home");
+  const [tab, setTab] = useState<Tab>(() => (TABS.includes(location.hash.slice(1) as Tab) ? (location.hash.slice(1) as Tab) : "home"));
+  const open = (t: Tab) => { setTab(t); history.replaceState(null, "", t === "home" ? location.pathname : `#${t}`); window.scrollTo({ top: 0 }); };
+  const target = (a.goals?.spirits ?? 35) / 100;
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
   const first = (me.user.name || "").split(" ")[0] || "there";
@@ -40,18 +48,23 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
       sub: gmail ? `${gmail.account} · checked every hour` : a.inbox?.choice === "connect" ? "Sign in with Google to finish" : `Forward to ${me.channels.forward_email}`,
       action: !gmail && a.inbox?.choice === "connect" && me.channels.gmail_available ? { label: "Connect", href: `/api/store/gmail/start?back=app&hint=${encodeURIComponent(a.inbox?.email || "")}` } : null,
     },
-    { done: (me.files.counts.items || 0) > 0, title: "Item list sent", sub: "Export from your POS (CSV or Excel)", action: { label: "Upload", onClick: () => setTab("uploads") } },
+    { done: (me.files.counts.items || 0) > 0, title: "Item list sent", sub: "Export from your POS (CSV or Excel)", action: { label: "Upload", onClick: () => open("uploads") } },
     { done: salesDays >= 7, title: `Daily sales: ${Math.min(salesDays, 7)} of 7 days`, sub: "Your first brief comes after 7 days", progress: Math.min(1, salesDays / 7) },
-    { done: (me.files.counts.invoice || 0) > 0, title: "First invoice in", sub: "Photo, PDF or email" },
+    { done: (me.files.counts.invoice || 0) > 0 || (me.stats?.invoices?.n || 0) > 0, title: "First invoice in", sub: "Photo, PDF or email" },
   ].filter(Boolean) as { done: boolean; title: string; sub: string; progress?: number; action?: { label: string; href?: string; onClick?: () => void } | null }[];
   const doneCount = checklist.filter((c) => c.done).length;
   const pct = Math.round((doneCount / checklist.length) * 100);
 
-  const NAV = [
-    { id: "home", label: "Home", icon: Home },
-    { id: "uploads", label: "Uploads", icon: Upload },
-    { id: "connections", label: "Connections", icon: Plug },
-  ] as const;
+  const hasSales = salesDays > 0, hasItems = (me.stats?.products?.n || 0) > 0, hasInv = (me.stats?.invoices?.n || me.files.counts.invoice || 0) > 0;
+  const NAV: { id: Tab; label: string; icon: typeof Home; dot?: boolean; group: "main" | "setup" }[] = [
+    { id: "home", label: "Home", icon: Home, group: "main" },
+    { id: "sales", label: "Sales", icon: BarChart3, dot: !hasSales, group: "main" },
+    { id: "invoices", label: "Invoices", icon: Receipt, dot: !hasInv, group: "main" },
+    { id: "inventory", label: "Inventory", icon: Package, dot: !hasItems, group: "main" },
+    { id: "brain", label: "Brain", icon: Sparkles, group: "main" },
+    { id: "uploads", label: "Uploads", icon: Upload, group: "setup" },
+    { id: "connections", label: "Connections", icon: Plug, group: "setup" },
+  ];
 
   return (
     <div className="qd min-h-screen bg-[#F5F5F7] dark:bg-[#0E0F12] text-ink dark:text-[#F4F4F5] flex">
@@ -66,27 +79,22 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
         </div>
         <div className="mx-4 border-t border-[#EFEFF1] dark:border-white/[0.06]" />
         <nav className="flex-1 px-3 py-4 space-y-0.5">
-          <div className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[#A0A1A7]">Main</div>
-          {NAV.map((n) => {
-            const Icon = n.icon, on = tab === n.id;
-            return (
-              <button key={n.id} onClick={() => setTab(n.id)} className={cx("relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] transition", on ? "bg-[#F1F1F3] dark:bg-white/[0.06] font-semibold" : "text-[#55565C] dark:text-[#A1A1AA] hover:bg-[#F6F6F7] dark:hover:bg-white/[0.04]")}>
-                {on && <span className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-accent" />}
-                <Icon className="w-[18px] h-[18px] text-[#8A8B91]" strokeWidth={1.75} />
-                <span className="flex-1 text-left">{n.label}</span>
-              </button>
-            );
-          })}
-          <div className="px-3 pt-5 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[#A0A1A7]">Coming as data arrives</div>
-          {[["Sales", BarChart3], ["Inventory", Package], ["Invoices", Receipt], ["Brain", Bell]].map(([l, I]) => {
-            const Icon = I as typeof Home;
-            return (
-              <div key={l as string} className="flex items-center gap-3 px-3 py-2 text-[13px] text-[#B4B5BA]">
-                <Icon className="w-[18px] h-[18px]" strokeWidth={1.5} /> <span className="flex-1">{l as string}</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#F4F4F5] dark:bg-white/[0.05] text-[#9A9BA1]">soon</span>
-              </div>
-            );
-          })}
+          {(["main", "setup"] as const).map((g) => (
+            <div key={g} className={g === "setup" ? "pt-5" : ""}>
+              <div className="px-3 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-[#A0A1A7]">{g === "main" ? "Main" : "Setup"}</div>
+              {NAV.filter((n) => n.group === g).map((n) => {
+                const Icon = n.icon, on = tab === n.id;
+                return (
+                  <button key={n.id} onClick={() => open(n.id)} className={cx("relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] transition", on ? "bg-[#F1F1F3] dark:bg-white/[0.06] font-semibold" : "text-[#55565C] dark:text-[#A1A1AA] hover:bg-[#F6F6F7] dark:hover:bg-white/[0.04]")}>
+                    {on && <span className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-accent" />}
+                    <Icon className="w-[18px] h-[18px] text-[#8A8B91]" strokeWidth={1.75} />
+                    <span className="flex-1 text-left">{n.label}</span>
+                    {n.dot && <span title="Waiting for data" className="w-1.5 h-1.5 rounded-full bg-[#D4D4D8] dark:bg-white/20" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
         <div className="px-3 pb-2">
           <button onClick={() => go("/start/onboarding")} className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] text-[#55565C] dark:text-[#A1A1AA] hover:bg-[#F6F6F7] dark:hover:bg-white/[0.04]">
@@ -191,33 +199,35 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
                 </Card>
               </div>
 
-              {/* empty numbers */}
+              {/* numbers so far */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {[
-                  ["Sales yesterday", BarChart3, "After your first sales report"],
-                  ["Gross margin", Percent, "After sales + invoices"],
-                  ["Items tracked", Package, me.stats?.products?.n ? `${me.stats.products.n} items so far` : "After your item list"],
-                  ["Invoices read", Receipt, (me.files.counts.invoice || 0) ? `${me.files.counts.invoice} received` : "After your first invoice"],
-                ].map(([t, I, s]) => {
-                  const Icon = I as typeof Home;
-                  return (
-                    <Card key={t as string} className="p-5">
+                {([
+                  ["Sales so far", BarChart3, hasSales ? `$${Math.round(me.stats?.sales?.amount || 0).toLocaleString("en-US")}` : null, hasSales ? `${salesDays} day${salesDays === 1 ? "" : "s"} of reports` : "After your first sales report", "sales"],
+                  ["Items", Package, hasItems ? (me.stats?.products?.n || 0).toLocaleString("en-US") : null, hasItems ? `${me.stats?.products?.costed || 0} with a cost` : "After your item list", "inventory"],
+                  ["Invoices read", Receipt, hasInv ? String(me.stats?.invoices?.n || me.files.counts.invoice || 0) : null, hasInv ? "costs kept up to date" : "After your first invoice", "invoices"],
+                  ["Brain", Sparkles, null, salesDays >= 7 && hasItems ? "Checks every morning" : "After a week of sales", "brain"],
+                ] as [string, typeof Home, string | null, string, Tab][]).map(([t, Icon, v, sub, to]) => (
+                  <button key={t} onClick={() => open(to)} className="text-left">
+                    <Card className="p-5 h-full hover:border-[#DCDCE0] dark:hover:border-white/15 transition">
                       <div className="flex items-center justify-between">
-                        <span className="text-[13px] font-medium text-[#55565C] dark:text-[#A1A1AA]">{t as string}</span>
+                        <span className="text-[13px] font-medium text-[#55565C] dark:text-[#A1A1AA]">{t}</span>
                         <span className="w-8 h-8 rounded-lg bg-[#F4F4F5] dark:bg-white/[0.05] text-[#9A9BA1] flex items-center justify-center"><Icon className="w-4 h-4" /></span>
                       </div>
-                      <div className="mt-3 text-[28px] font-semibold tracking-tight text-[#D4D4D8] dark:text-white/20">—</div>
-                      <div className="text-[12px] text-[#9A9BA1] mt-0.5">{s as string}</div>
-                      <div className="mt-4 h-12 rounded-xl border border-dashed border-[#E4E4E7] dark:border-white/10 bg-[repeating-linear-gradient(135deg,transparent,transparent_6px,rgba(0,0,0,0.02)_6px,rgba(0,0,0,0.02)_12px)]" />
+                      <div className={cx("mt-3 text-[28px] font-semibold tracking-tight tabular-nums", !v && "text-[#D4D4D8] dark:text-white/20")}>{v ?? "—"}</div>
+                      <div className="text-[12px] text-[#9A9BA1] mt-0.5 flex items-center gap-1">{sub} {v && <ChevronRight className="w-3.5 h-3.5" />}</div>
                     </Card>
-                  );
-                })}
+                  </button>
+                ))}
               </div>
 
               <UploadCard me={me} reload={reload} />
             </>
           )}
 
+          {tab === "sales" && <Sales onUpload={() => open("uploads")} target={target} />}
+          {tab === "invoices" && <Invoices onUpload={() => open("uploads")} target={target} />}
+          {tab === "inventory" && <Inventory onUpload={() => open("uploads")} />}
+          {tab === "brain" && <Brain ready={salesDays >= 7 && hasItems} />}
           {tab === "uploads" && <UploadCard me={me} reload={reload} big />}
 
           {tab === "connections" && (
@@ -258,16 +268,15 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
       </div>
 
       {/* mobile tabs */}
-      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#141519]/95 backdrop-blur border-t border-[#EAEAEC] dark:border-white/[0.06] flex justify-around py-1.5">
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#141519]/95 backdrop-blur border-t border-[#EAEAEC] dark:border-white/[0.06] flex overflow-x-auto no-scrollbar py-1.5 px-1">
         {NAV.map((n) => {
           const Icon = n.icon;
           return (
-            <button key={n.id} onClick={() => setTab(n.id)} className={cx("flex flex-col items-center px-3 py-1 text-[10px] font-medium", tab === n.id ? "text-accent" : "text-[#8A8B91]")}>
+            <button key={n.id} onClick={() => open(n.id)} className={cx("flex-1 min-w-[64px] flex flex-col items-center px-2 py-1 text-[10px] font-medium", tab === n.id ? "text-accent" : "text-[#8A8B91]")}>
               <Icon className="w-[18px] h-[18px] mb-0.5" /> {n.label}
             </button>
           );
         })}
-        <button onClick={() => go("/start/onboarding")} className="flex flex-col items-center px-3 py-1 text-[10px] font-medium text-[#8A8B91]"><Settings className="w-[18px] h-[18px] mb-0.5" /> Setup</button>
       </div>
     </div>
   );

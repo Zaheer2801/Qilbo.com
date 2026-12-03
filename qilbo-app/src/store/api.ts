@@ -47,6 +47,55 @@ export const storeApi = {
   },
   gmailSync: () => req<{ saved: number; found: number }>("/api/store/gmail/sync", { method: "POST" }),
   gmailDisconnect: () => req<object>("/api/store/gmail/disconnect", { method: "POST" }),
+  sales: (start?: string, end?: string) => req<SalesView>(`/api/store/view/sales${start && end ? `?start=${start}&end=${end}` : ""}`),
+  invoices: () => req<InvoicesView>("/api/store/view/invoices"),
+  invoice: (id: number) => req<InvoiceDetail>(`/api/store/view/invoice?id=${id}`),
+  inventory: () => req<InventoryView>("/api/store/view/inventory"),
+  brain: () => req<BrainView>("/api/store/view/brain"),
+  decide: (id: number, decision: "approve" | "skip" | "reopen") => req<object>("/api/store/brain/decide", { method: "POST", body: JSON.stringify({ id, decision }) }),
+  runBrain: () => req<object>("/api/store/brain/run", { method: "POST" }),
+};
+
+// ---------- the store's screens ----------
+type Totals = { sales: number; items: number; days: number; costed_sales: number; cost: number; profit: number; margin: number | null; coverage: number };
+export type SalesView = {
+  empty: boolean; start: string; end: string; available: { first: string | null; last: string | null; days: number }; tax_included: boolean;
+  totals: Totals; prev: Totals & { start: string; end: string }; comparable: boolean; change: { sales: number | null; items: number | null; profit: number | null };
+  daily: { d: string; amount: number; has: boolean }[]; weekdays: { name: string; avg: number | null }[];
+  categories: { name: string; qty: number; amount: number; margin: number | null; target: number }[];
+  departments: { name: string; qty: number; amount: number }[];
+  top: { name: string; size: string | null; qty: number; amount: number; avg_price: number | null; margin: number | null; target: number }[];
+};
+export type InvoiceRow = { id: number; distributor: string | null; invoice_no: string | null; invoice_date: string | null; total: number; source: string | null; status: string; created_at: string; lines: number; matched: number };
+export type CostChange = { name: string; size: string | null; distributor: string | null; date: string; was: number; now: number; diff: number; pct: number; price: number | null; margin: number | null };
+export type InvoicesView = {
+  empty: boolean; last: string; invoices: InvoiceRow[];
+  distributors: { name: string; n: number; total: number; last30: number; last: string | null }[];
+  months: { m: string; total: number; n: number }[]; spend30: number; count30: number; unmatched: number;
+  changes: CostChange[]; ups: number; downs: number;
+};
+export type InvoiceDetail = {
+  invoice: { id: number; distributor: string | null; invoice_no: string | null; invoice_date: string | null; total: number; source: string | null; file_key: string | null };
+  lines: { id: number; description: string | null; item_code: string | null; upc: string | null; cases: number | null; bottles: number | null; unit_cost: number | null; line_total: number | null; product_id: number | null; product: string | null; size: string | null; price: number | null; margin: number | null }[];
+};
+export type InvItem = {
+  id: number; name: string; size: string | null; category: string | null; distributor: string | null; cost: number | null; price: number | null; margin: number | null;
+  goal: "spirits" | "beer" | "wine" | "other"; target: number; flag: "ok" | "under" | "loss" | "no_cost" | "no_price"; fix_price: number | null;
+  sold30: number; sales30: number; last_sold: string | null; per_week: number; on_hand: number | null; status: string; stock_value: number | null;
+};
+export type InventoryView = {
+  empty: boolean; goals: Record<string, number>; items: InvItem[];
+  summary: { n: number; costed: number; priced: number; under: number; loss: number; no_cost: number; selling: number; not_selling: number; counted: number; stock_value: number };
+  categories: { name: string; n: number; under: number; sales30: number }[];
+};
+export type Finding = {
+  id: number; key: string; engine: string; type: string; severity: number; title: string; detail: string | null; action: string | null; value: number;
+  status: "open" | "approved" | "verified" | "skipped"; first_seen: string; last_seen: string; decided_at: string | null; data: Record<string, unknown> | null;
+};
+export type BrainView = {
+  findings: Finding[]; done: Finding[];
+  summary: { open: number; approved: number; verified: number; value_open: number; value_verified: number; by_engine: Record<string, Record<string, number>> };
+  last_run: { started_at: string; raised: number; refreshed: number; closed: number } | null;
 };
 
 export function go(path: string) {
