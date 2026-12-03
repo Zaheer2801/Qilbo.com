@@ -1,0 +1,65 @@
+name: Deploy Qilbo to Cloudflare
+
+# Every push to cloudflare-migration builds the app and deploys the Worker, from GitHub's cloud.
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+on:
+  push:
+    branches: [cloudflare-migration]
+  workflow_dispatch:
+
+concurrency:
+  group: qilbo-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Check the Cloudflare secrets are set
+        id: check
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings → Secrets and variables → Actions, then run this again."
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ready == 'yes'
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'yes'
+        with:
+          node-version: 22
+
+      - name: Install
+        if: steps.check.outputs.ready == 'yes'
+        run: |
+          npm ci || npm install
+          cd qilbo-app && (npm ci || npm install)
+
+      - name: Test
+        if: steps.check.outputs.ready == 'yes'
+        run: npm test
+
+      - name: Database updates (already-applied ones are skipped)
+        if: steps.check.outputs.ready == 'yes'
+        run: |
+          for f in v6_brain_findings v7_store_signups v8_store_intake v9_price_watch v10_store_data v11_store_accounts; do
+            echo "== $f"
+            out=$(npx wrangler d1 execute discount-liquor --remote --yes --file=migrate/$f.sql 2>&1) && echo "applied" || {
+              if echo "$out" | grep -qiE "already exists|duplicate column"; then echo "already applied"; else echo "$out"; exit 1; fi
+            }
+          done
+
+      - name: Build app
+        if: steps.check.outputs.ready == 'yes'
+        run: npm run build
+
+      - name: Deploy Worker
+        if: steps.check.outputs.ready == 'yes'
+        run: npx wrangler deploy
