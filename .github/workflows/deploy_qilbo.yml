@@ -17,6 +17,11 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Optional: added in GitHub secrets, copied into the Worker on each deploy.
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      INTAKE_INBOX: ${{ secrets.INTAKE_INBOX }}
     steps:
       - name: Check the Cloudflare secrets are set
         id: check
@@ -63,3 +68,11 @@ jobs:
       - name: Deploy Worker
         if: steps.check.outputs.ready == 'yes'
         run: npx wrangler deploy
+
+      - name: Copy optional keys into the Worker (Gmail connect, email sending, forwarding inbox)
+        if: steps.check.outputs.ready == 'yes'
+        run: |
+          for k in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET RESEND_API_KEY INTAKE_INBOX; do
+            v="${!k}"
+            if [ -n "$v" ]; then printf '%s' "$v" | npx wrangler secret put "$k" >/dev/null && echo "$k set"; else echo "$k not added yet"; fi
+          done

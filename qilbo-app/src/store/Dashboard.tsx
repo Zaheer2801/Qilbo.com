@@ -9,6 +9,7 @@ import { QilboLogo } from "../components/ui/QilboLogo";
 import { storeApi, go, type Me, type Answers } from "./api";
 import { Card, Button, Segmented, Copy, cx } from "./ui";
 import { salesLabel, methodLabel } from "./labels";
+import { TelegramConnect, GmailConnect } from "./Connect";
 import Sales from "./views/Sales";
 import Invoices from "./views/Invoices";
 import Inventory from "./views/Inventory";
@@ -243,10 +244,9 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
                       <Button kind="ghost" onClick={async () => { await storeApi.gmailDisconnect(); await reload(); }}>Disconnect</Button>
                     </div>
                   </>
-                ) : me.channels.gmail_available ? (
-                  <Button kind="dark" href={`/api/store/gmail/start?back=app&hint=${encodeURIComponent(a.inbox?.email || "")}`}>Continue with Google</Button>
                 ) : (
-                  <div className="text-[13px] text-[#74757B]">Coming soon for your account. Use your forwarding address for now.</div>
+                  <GmailConnect email={a.inbox?.email} distributors={(a.invoices?.distributors || []).filter((d) => d.method === "email").map((d) => d.name)}
+                    available={!!me.channels.gmail_available} onConnect={() => { window.location.href = `/api/store/gmail/start?back=app&hint=${encodeURIComponent(a.inbox?.email || "")}`; }} />
                 )}
               </Card>
               <Card className="p-5 space-y-3">
@@ -255,7 +255,7 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
               </Card>
               <Card className="p-5 space-y-3">
                 <div className="flex items-center gap-3"><span className="w-9 h-9 rounded-xl bg-[#F4F4F5] dark:bg-white/[0.05] flex items-center justify-center"><Send className="w-4 h-4" /></span><div><div className="text-[14px] font-semibold">Telegram</div><div className="text-[12px] text-[#9A9BA1]">Brief, alerts, and send invoice photos</div></div></div>
-                {me.channels.telegram ? <div className="text-[13px] text-emerald-700 dark:text-emerald-400 font-medium">Connected</div> : me.channels.telegram_link ? <Button kind="dark" href={me.channels.telegram_link}>Connect Telegram</Button> : <div className="text-[13px] text-[#74757B]">Not available yet.</div>}
+                <TelegramConnect connected={!!me.channels.telegram} refresh={reload} />
               </Card>
               <Card className="p-5 space-y-3">
                 <div className="flex items-center gap-3"><span className="w-9 h-9 rounded-xl bg-[#F4F4F5] dark:bg-white/[0.05] flex items-center justify-center"><Bell className="w-4 h-4" /></span><div><div className="text-[14px] font-semibold">Email alerts</div><div className="text-[12px] text-[#9A9BA1]">Morning brief by email</div></div></div>

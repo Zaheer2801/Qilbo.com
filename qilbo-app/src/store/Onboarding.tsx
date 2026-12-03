@@ -8,6 +8,7 @@ import {
 import { QilboLogo } from "../components/ui/QilboLogo";
 import { storeApi, go, type Me, type Answers, type Distributor } from "./api";
 import { Card, Button, Field, Input, Choice, Chip, Segmented, Note, Copy, cx } from "./ui";
+import { TelegramConnect, GmailConnect } from "./Connect";
 import { SALES_SOURCES, INVOICE_METHODS, TOPICS, POS_TIPS, salesLabel, methodLabel } from "./labels";
 
 const STEP_INFO = [
@@ -268,18 +269,13 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
                       <Choice selected={a.inbox?.choice === "forward"} onClick={() => up("inbox", { choice: "forward" })} icon={<Send className="w-4 h-4" />} title="Forward to Qilbo" sub="Works with any email (Outlook, Yahoo, Gmail)." />
                     </div>
                     {a.inbox?.choice === "connect" && (
-                      me.channels.gmail?.status === "connected" ? (
-                        <Note tone="good" icon={<Check className="w-4 h-4" />}>Connected as <b>{me.channels.gmail.account}</b>.</Note>
-                      ) : me.channels.gmail_available ? (
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Button kind="dark" onClick={async () => { await storeApi.save({ inbox: a.inbox }, step); window.location.href = `/api/store/gmail/start?back=onboarding&hint=${encodeURIComponent(a.inbox?.email || "")}`; }}>
-                            <GmailIcon white /> Continue with Google
-                          </Button>
-                          <span className="text-[12px] text-[#9A9BA1]">Read-only. You can disconnect any time.</span>
-                        </div>
-                      ) : (
-                        <Note tone="warn">Gmail connect is being switched on for your account. Use the forwarding address below for now. We’ll tell you when Connect Gmail is ready.</Note>
-                      )
+                      <GmailConnect
+                        email={a.inbox?.email}
+                        distributors={(a.invoices?.distributors || []).filter((d) => d.method === "email").map((d) => d.name)}
+                        account={me.channels.gmail?.status === "connected" ? me.channels.gmail.account : null}
+                        available={!!me.channels.gmail_available}
+                        onConnect={async () => { await storeApi.save({ inbox: a.inbox }, step); window.location.href = `/api/store/gmail/start?back=onboarding&hint=${encodeURIComponent(a.inbox?.email || "")}`; }}
+                      />
                     )}
                   </>
                 )}
@@ -294,17 +290,7 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
                   <Choice selected={!!a.notify?.channels?.includes("telegram")} onClick={() => toggleChannel(a, up, "telegram")} icon={<Send className="w-4 h-4" />} title="Telegram" sub="Messages with Done / Skip buttons. Send invoice photos back." />
                   <Choice selected={!!a.notify?.channels?.includes("email")} onClick={() => toggleChannel(a, up, "email")} icon={<Mail className="w-4 h-4" />} title="Email" sub="The morning brief in your inbox." />
                 </div>
-                {a.notify?.channels?.includes("telegram") && (
-                  me.channels.telegram ? (
-                    <Note tone="good" icon={<Check className="w-4 h-4" />}>Telegram is connected.</Note>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-2xl border border-dashed border-[#E4E4E7] dark:border-white/10">
-                      <span className="text-[13px] text-[#3F4046] dark:text-[#D4D4D8] flex-1 min-w-[200px]">Open Telegram and tap <b>Start</b> to link this store.</span>
-                      {me.channels.telegram_link && <Button kind="dark" href={me.channels.telegram_link}><Send className="w-4 h-4" /> Connect Telegram</Button>}
-                      <Button kind="ghost" onClick={reload}>I did it</Button>
-                    </div>
-                  )
-                )}
+                {a.notify?.channels?.includes("telegram") && <TelegramConnect connected={!!me.channels.telegram} refresh={reload} />}
                 {a.notify?.channels?.includes("email") && (
                   <Field label="Send email to"><Input type="email" value={a.notify?.email || ""} onChange={(e) => up("notify", { email: e.target.value })} /></Field>
                 )}

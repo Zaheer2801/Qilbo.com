@@ -219,6 +219,17 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     return json({ ok: true });
   }
 
+  // What the Telegram connect card shows: the bot's name, the one-tap link, and the code to send by hand.
+  if (p === '/api/store/telegram/info' && m === 'GET') {
+    const st = await db.prepare('SELECT intake_token, tg_chat_id FROM stores WHERE id=?').bind(u.store_id).first();
+    if (st.tg_chat_id) return json({ ok: true, connected: true });
+    if (!env.TELEGRAM_BOT_TOKEN) return json({ ok: false, error: 'Telegram is not set up yet' }, 503);
+    const { botUsername } = await import('./telegram.js');
+    const bot = await botUsername(env).catch(() => '');
+    if (!bot) return json({ ok: false, error: 'Telegram is not set up yet' }, 503);
+    return json({ ok: true, connected: false, bot, link: `https://t.me/${bot}?start=${st.intake_token}`, code: st.intake_token });
+  }
+
   if (p === '/api/store/telegram' && m === 'GET') {
     const st = await db.prepare('SELECT intake_token FROM stores WHERE id=?').bind(u.store_id).first();
     const { botUsername } = await import('./telegram.js');

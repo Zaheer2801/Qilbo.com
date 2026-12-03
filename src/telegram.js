@@ -118,7 +118,8 @@ export async function botUsername(env) {
 export async function handleUpdate(env, update, ctx) {
   if (update.callback_query) {
     const cid = update.callback_query.message?.chat?.id;
-    if (env.OWNER_CHAT_ID && String(cid) !== String(env.OWNER_CHAT_ID)) return storeButton(env, update.callback_query);
+    // Pilot-store buttons (sf:, sk:) go to the store flow, also when the owner tests a store from his own chat.
+    if (env.OWNER_CHAT_ID && (String(cid) !== String(env.OWNER_CHAT_ID) || /^s[fk]:/.test(update.callback_query.data || ''))) return storeButton(env, update.callback_query);
     return onButton(env, update.callback_query);
   }
   const msg = update.message || update.edited_message;
@@ -128,8 +129,10 @@ export async function handleUpdate(env, update, ctx) {
   if (!env.OWNER_CHAT_ID) {
     return send(env, chatId, `Setup: your Telegram chat id is <code>${chatId}</code>. Save it as OWNER_CHAT_ID.`);
   }
-  // Everyone else can only be a pilot store sending its files (never the owner's data or commands)
-  if (String(chatId) !== String(env.OWNER_CHAT_ID)) {
+  // Everyone else can only be a pilot store sending its files (never the owner's data or commands).
+  // The owner may also link a test store from his own chat with its /start code; that one message goes to the store flow.
+  const isStoreLink = /^\/start(?:@\w+)?\s+[\w-]{16,64}$/.test((msg.text || '').trim());
+  if (String(chatId) !== String(env.OWNER_CHAT_ID) || isStoreLink) {
     try { return await storeMessage(env, msg); } catch (e) { console.error('store chat error', e); return send(env, chatId, 'Sorry, something went wrong. Please try again.'); }
   }
 

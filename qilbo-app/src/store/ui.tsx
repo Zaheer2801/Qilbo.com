@@ -19,7 +19,7 @@ export function Button({ children, onClick, kind = "primary", type = "button", d
     kind === "link" && "h-auto px-0 text-accent hover:underline",
     className,
   );
-  if (href) return <a href={href} className={cls} target={href.startsWith("http") || href.startsWith("/api/") ? "_blank" : undefined} rel="noreferrer">{children}</a>;
+  if (href) return <a href={href} onClick={onClick} className={cls} target={href.startsWith("http") || href.startsWith("/api/") ? "_blank" : undefined} rel="noreferrer">{children}</a>;
   return <button type={type} onClick={onClick} disabled={disabled} className={cls}>{children}</button>;
 }
 
