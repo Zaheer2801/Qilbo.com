@@ -329,12 +329,20 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
                     </Field>
                   ))}
                 </div>
-                <Field label="Lottery commission" hint="What the lottery pays you on scratch-off and ticket sales. Qilbo counts this as your lottery profit.">
-                  <div className="relative w-40">
-                    <Input type="number" min={0} max={20} step={0.1} value={a.goals?.lottery ?? 4} onChange={(e) => up("goals", { lottery: Number(e.target.value) })} className="pr-8" />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#9A9BA1]">%</span>
-                  </div>
-                </Field>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <Field label="Lottery commission" hint="What the lottery pays you on ticket and scratch-off sales. Counted as your lottery profit.">
+                    <div className="relative w-40">
+                      <Input type="number" min={0} max={20} step={0.1} value={a.goals?.lottery ?? 4} onChange={(e) => up("goals", { lottery: Number(e.target.value) })} className="pr-8" />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#9A9BA1]">%</span>
+                    </div>
+                  </Field>
+                  <Field label="Usual margin on tobacco rung on a key (optional)" hint="For tobacco sold with an open key (no barcode, no cost). Leave empty if you don’t know it.">
+                    <div className="relative w-40">
+                      <Input type="number" min={0} max={80} step={0.5} value={a.goals?.tobacco ?? ""} onChange={(e) => up("goals", { tobacco: e.target.value === "" ? undefined : Number(e.target.value) })} className="pr-8" />
+                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#9A9BA1]">%</span>
+                    </div>
+                  </Field>
+                </div>
                 <div>
                   <Label>What gives you the most headaches? <span className="text-[#9A9BA1] font-normal">(pick any)</span></Label>
                   <div className="flex flex-wrap gap-2">

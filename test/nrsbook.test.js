@@ -104,3 +104,23 @@ console.log('nrs price book ok', r);
   assert.equal(lot.length, 1); assert.equal(lot[0].sold, 3); assert.equal(lot[0].cost, null);
   console.log('old wrong import fixed by uploading again');
 }
+
+// spelling slips and lottery games the price book doesn't list
+{
+  const raw3 = new DatabaseSync(':memory:');
+  const obj3 = new StoreData({ storage: { sql: fakeSql(raw3), transactionSync: (fn) => { raw3.exec('BEGIN'); try { const r = fn(); raw3.exec('COMMIT'); return r; } catch (e) { raw3.exec('ROLLBACK'); throw e; } } } }, {});
+  const call3 = async (action, body = {}) => (await (await obj3.fetch(new Request('https://store.qilbo/' + action, { method: 'POST', body: JSON.stringify({ store, ...body }) }))).json());
+  await call3('sales', { sales: [
+    { date: '2026-11-30', upc: '674545000414', name: 'Don Julio Repasado', qty: 2, amount: 133.98 },
+    { date: '2026-11-30', upc: '000000000777', name: 'Cashbacks', qty: 2, amount: 100 },
+    { date: '2026-11-30', upc: '080432400630', name: 'Bud Light Platinum Bottle 12oz', qty: 1, amount: 2.5 },
+  ] });
+  await call3('items', { items: readItems([H, row('d1', 'LIQUOR', 6699, 'Don Julio Reposado', '750ml', 4350)]).items });
+  const rows3 = raw3.prepare('SELECT p.name, p.cost, p.category, (SELECT SUM(qty) FROM sales s WHERE s.product_id=p.id) sold FROM products p').all();
+  console.log(rows3);
+  assert.equal(rows3.find((x) => /julio/i.test(x.name)).cost, 43.5, 'Repasado folded into Reposado');
+  assert.equal(rows3.filter((x) => /julio/i.test(x.name)).length, 1);
+  assert.equal(rows3.find((x) => x.name === 'Cashbacks').category, 'Lottery');
+  assert.notEqual(rows3.find((x) => /bud light/i.test(x.name)).category, 'Lottery');
+  console.log('spelling slips and lottery games ok');
+}

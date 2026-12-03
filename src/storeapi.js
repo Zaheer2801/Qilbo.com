@@ -60,6 +60,7 @@ export function cleanSection(name, a = {}) {
     };
     case 'goals': return {
       spirits: pct(a.spirits, 35), beer: pct(a.beer, 20), wine: pct(a.wine, 30), other: pct(a.other, 30), lottery: (() => { const n = parseFloat(a.lottery); return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n * 10) / 10)) : 4; })(),
+      tobacco: (() => { const n = parseFloat(a.tobacco); return Number.isFinite(n) && n > 0 ? Math.min(80, Math.round(n * 10) / 10) : null; })(),
       problems: many(a.problems, OPTIONS.problems), notes: clean(a.notes, 500),
     };
     default: return null;
@@ -283,7 +284,7 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     const q = url.searchParams, ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
     let og = {};
     try { og = JSON.parse(st.onboarding || '{}').goals || {}; } catch { og = {}; }
-    const goals = { spirits: og.spirits, beer: og.beer, wine: og.wine, other: og.other, lottery: og.lottery };
+    const goals = { spirits: og.spirits, beer: og.beer, wine: og.wine, other: og.other, lottery: og.lottery, tobacco: og.tobacco };
     try {
       if (p === '/api/store/view/sales' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_sales', { start: ymd(q.get('start')), end: ymd(q.get('end')), goals })).view });
       if (p === '/api/store/view/invoices' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_invoices')).view });

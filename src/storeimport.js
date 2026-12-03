@@ -31,6 +31,7 @@ const DEPT_CATEGORY = [
   [/liquor|spirit|vodka|whisk|tequila|rum|gin|cognac|cordial|liqueur/i, 'Spirits'],
   [/cigar|tobacco|vape|papers|wraps|hookah|smoke/i, 'Tobacco'], [/soda|water|energy|juice|mixer|drink|ice\b/i, 'Drinks & Mixers'],
 ];
+export const LOTTO_GAME = /\bcash(?!ew)|payout|jackpot|million|\bbonus\b|\d+\s*x\b|\bx\s*\d+|\blucky\b|bingo|crossword|scratch|\blotto|powerball|mega ?millions|fantasy ?5|\bpick ?\d|\bjumbo bucks|^\$?\d{5,}\s/i;
 export function deptCategory(dept, guessed, cost) {
   const hit = DEPT_CATEGORY.find(([re]) => re.test(dept || ''));
   if (!hit) return guessed || (dept ? 'Snacks & Grocery' : null);
@@ -81,6 +82,37 @@ function findByName(idx, name, size = '', rang = null) {
     if (best && Math.abs(best.price - rang) / best.price <= 0.2) return best.id;
   }
   return null;
+}
+
+// Spelling slips between files ("Don Julio Repasado" vs "Don Julio Reposado"): a close name (a letter or two off),
+// the same size, and a price within 15%. Only used to fold a sales item into a price-book item.
+function lev(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+function fuzzyFind(idx, name, size = '', price = null) {
+  const k = matchKey(name, size), b = baseKey(k), sz = sizeOf(k);
+  if (b.length < 6) return null;
+  let best = null, second = null;
+  for (const [bk, list] of idx.base) {
+    if (Math.abs(bk.length - b.length) > 2 || bk[0] !== b[0]) continue;
+    const d = lev(bk, b);
+    if (d === 0 || d > Math.max(1, Math.floor(b.length / 10))) continue;
+    for (const x of list) {
+      if (sz && x.size && x.size !== sz) continue;
+      if (price > 0 && x.price > 0 && Math.abs(x.price - price) / x.price > 0.15) continue;
+      const c = { id: x.id, d };
+      if (!best || d < best.d) { second = best; best = c; } else if (!second || d < second.d) second = c;
+    }
+  }
+  return best && (!second || second.d > best.d) ? best.id : null;
 }
 
 function newProduct(db, it) {
@@ -205,12 +237,16 @@ export async function importSales(db, sales, { file = null } = {}) {
 // item with the same name and size (or the same name and a price within 20%), which keeps its cost and department.
 export async function relinkProducts(db) {
   // open-key items named after a department ("LOTTERY+ SCRATCH OFF", "Tobacco") belong to that department
-  const keys = (await db.prepare("SELECT id, name, category FROM products WHERE COALESCE(cost, 0) <= 0").all()).results;
+  const keys = (await db.prepare(`SELECT id, name, category, department, price_source FROM products WHERE COALESCE(cost, 0) <= 0
+      AND id NOT IN (SELECT product_id FROM product_upcs WHERE upc LIKE 'nrs:%')`).all()).results;
   const fix = [];
   for (const r of keys) {
-    if (String(r.name).trim().split(/\s+/).length > 3) continue;
-    const hit = DEPT_CATEGORY.find(([re]) => re.test(r.name));
-    if (hit && hit[1] !== r.category) fix.push(db.prepare('UPDATE products SET category=? WHERE id=?').bind(hit[1], r.id));
+    const short = String(r.name).trim().split(/\s+/).length <= 3;
+    const hit = short && DEPT_CATEGORY.find(([re]) => re.test(r.name));
+    // scratch-off games the price book doesn't list ("Cashbacks", "500 x The Cash", "Holiday bonus 200x")
+    const game = r.price_source === 'estimated' && LOTTO_GAME.test(r.name) ? 'Lottery' : null; // only items first seen in a sales report
+    const cat = (hit && hit[1]) || game;
+    if (cat && cat !== r.category) fix.push(db.prepare('UPDATE products SET category=? WHERE id=?').bind(cat, r.id));
   }
   if (fix.length) await chunked(db, fix);
   const [p, u] = await db.batch([
@@ -237,7 +273,7 @@ export async function relinkProducts(db) {
   const taken = new Set();
   for (const r of p.results) {
     if (!real.has(r.id) || refOnly.has(r.id) || r.cost > 0) continue;
-    const to = findByName(idx, r.name, r.size, r.price);
+    const to = findByName(idx, r.name, r.size, r.price) || fuzzyFind(idx, r.name, r.size, r.price);
     if (!to || to === r.id || taken.has(to)) continue;
     taken.add(to);
     merged++;

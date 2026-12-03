@@ -35,7 +35,10 @@ async function range(db, start, end) {
 const LOTTO = "(p.category = 'Lottery' AND COALESCE(p.cost, 0) <= 0)";
 export const isLotto = (category, cost) => category === 'Lottery' && !(cost > 0);
 
-async function totals(db, s, e, tax, rate = 0.04) {
+// Open-key tobacco sales have no cost per sale: when the owner gives a usual margin, profit is estimated with it.
+const TOB = "(p.category = 'Tobacco' AND COALESCE(p.cost, 0) <= 0)";
+
+async function totals(db, s, e, tax, rate = 0.04, tob = 0) {
   const it = await db.prepare('SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(qty),0) q, COUNT(DISTINCT sale_date) d FROM sales WHERE sale_date BETWEEN ? AND ?').bind(s, e).first();
   const dp = await db.prepare('SELECT COALESCE(SUM(amount),0) a FROM dept_sales WHERE sale_date BETWEEN ? AND ? AND department NOT LIKE \'%lotter%\'').bind(s, e).first();
   const cg = await db.prepare(`SELECT COALESCE(SUM(s.qty*p.cost),0) c, COALESCE(SUM(s.amount),0) a FROM sales s JOIN products p ON p.id=s.product_id
@@ -45,10 +48,12 @@ async function totals(db, s, e, tax, rate = 0.04) {
   const sales = (it.a - lo.a + dp.a) / (1 + tax) + lo.a;
   const costedSales = cg.a / (1 + tax);
   const lottoProfit = lo.a * rate;
-  const profit = costedSales - cg.c + lottoProfit, base = costedSales + lo.a;
+  const tb = tob > 0 ? await db.prepare(`SELECT COALESCE(SUM(s.amount),0) a FROM sales s JOIN products p ON p.id=s.product_id WHERE s.sale_date BETWEEN ? AND ? AND ${TOB}`).bind(s, e).first() : { a: 0 };
+  const tobSales = tb.a / (1 + tax), tobProfit = tobSales * tob;
+  const profit = costedSales - cg.c + lottoProfit + tobProfit, base = costedSales + lo.a + tobSales;
   return {
     sales: r2(sales), items: it.q, days: it.d,
-    costed_sales: r2(costedSales), cost: r2(cg.c), lottery_sales: r2(lo.a), lottery_profit: r2(lottoProfit),
+    costed_sales: r2(costedSales), cost: r2(cg.c), lottery_sales: r2(lo.a), lottery_profit: r2(lottoProfit), estimated_profit: r2(tobProfit),
     profit: r2(profit),
     margin: base > 0 ? +(profit / base).toFixed(3) : null,
     coverage: sales > 0 ? +(base / sales).toFixed(3) : 0,
@@ -58,13 +63,14 @@ async function totals(db, s, e, tax, rate = 0.04) {
 export async function salesView(db, { start, end, goals = {} } = {}) {
   const g = { ...DEFAULT_GOALS, ...Object.fromEntries(Object.entries(goals || {}).filter(([, v]) => v != null && v !== '' && Number.isFinite(Number(v)))) };
   const rate = (Number(g.lottery) >= 0 ? Number(g.lottery) : 4) / 100;
+  const tob = Number(g.tobacco) > 0 ? Number(g.tobacco) / 100 : 0;
   const tax = await taxOf(db);
   const rg = await range(db, start, end);
   if (!rg.end) return { empty: true, available: rg.available };
   const { start: s, end: e } = rg;
   const len = daysBetween(s, e);
   const pe = addDays(s, -1), ps = addDays(pe, -len);
-  const cur = await totals(db, s, e, tax, rate), prev = await totals(db, ps, pe, tax, rate);
+  const cur = await totals(db, s, e, tax, rate, tob), prev = await totals(db, ps, pe, tax, rate, tob);
 
   const dailyRows = (await db.prepare(`SELECT d, SUM(a) a FROM (
         SELECT sale_date d, amount a FROM sales WHERE sale_date BETWEEN ?1 AND ?2
@@ -79,11 +85,12 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
   const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name, i) => ({ name, avg: wk[i].n ? r2(wk[i].a / wk[i].n) : null }));
 
   const cats = (await db.prepare(`SELECT COALESCE(NULLIF(p.category,''), NULLIF(p.department,''), 'Not matched') name, SUM(s.qty) qty,
-        SUM(CASE WHEN ${LOTTO} THEN 0 ELSE s.amount END) taxed, SUM(CASE WHEN ${LOTTO} THEN s.amount ELSE 0 END) lotto,
+        SUM(CASE WHEN ${LOTTO} THEN 0 ELSE s.amount END) taxed, SUM(CASE WHEN ${LOTTO} THEN s.amount ELSE 0 END) lotto, SUM(CASE WHEN ${TOB} THEN s.amount ELSE 0 END) tobn,
         SUM(CASE WHEN p.cost > 0 THEN s.qty*p.cost END) cost, SUM(CASE WHEN p.cost > 0 THEN s.amount END) costed
       FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.sale_date BETWEEN ? AND ? GROUP BY 1`).bind(s, e).all()).results
     .map((c) => {
-      const costed = (c.costed || 0) / (1 + tax), profit = costed - (c.cost || 0) + (c.lotto || 0) * rate, base = costed + (c.lotto || 0);
+      const tobs = tob > 0 ? (c.tobn || 0) / (1 + tax) : 0;
+      const costed = (c.costed || 0) / (1 + tax), profit = costed - (c.cost || 0) + (c.lotto || 0) * rate + tobs * tob, base = costed + (c.lotto || 0) + tobs;
       return { target: c.lotto > 0 && !c.costed ? rate : g[goalKey(c.name)] / 100, name: c.name, qty: c.qty, amount: r2((c.taxed || 0) / (1 + tax) + (c.lotto || 0)),
         profit: base > 0 ? r2(profit) : null, margin: base > 0 ? +(profit / base).toFixed(3) : null, commission: c.lotto > 0 && !c.costed };
     }).sort((a, b) => b.amount - a.amount);
@@ -96,13 +103,14 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
     .map((t) => {
       const lotto = isLotto(t.category, t.cost);
       const amt = lotto ? t.amount : t.amount / (1 + tax), avg = t.qty ? amt / t.qty : null;
-      const profit = lotto ? amt * rate : t.cost > 0 ? amt - t.qty * t.cost : null;
+      const est = !lotto && tob > 0 && t.category === 'Tobacco' && !(t.cost > 0);
+      const profit = lotto ? amt * rate : t.cost > 0 ? amt - t.qty * t.cost : est ? amt * tob : null;
       return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
-        profit: profit == null ? null : r2(profit), margin: profit == null || !amt ? null : +(profit / amt).toFixed(3), commission: lotto };
+        profit: profit == null ? null : r2(profit), margin: profit == null || !amt ? null : +(profit / amt).toFixed(3), commission: lotto, estimated: est };
     });
 
   return {
-    empty: false, start: s, end: e, available: rg.available, tax_included: tax > 0, lottery_rate: rate,
+    empty: false, start: s, end: e, available: rg.available, tax_included: tax > 0, lottery_rate: rate, tobacco_rate: tob,
     totals: cur, prev: { start: ps, end: pe, ...prev },
     // Compare only with a period that has about as many report days; a half-empty earlier period makes every number look like a jump.
     comparable: prev.days >= cur.days * 0.8,
