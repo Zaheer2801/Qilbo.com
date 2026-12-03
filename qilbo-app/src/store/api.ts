@@ -7,7 +7,7 @@ export type Answers = {
   invoices?: { distributors?: Distributor[] };
   inbox?: { email?: string; provider?: string | null; choice?: string | null };
   notify?: { channels?: string[]; email?: string; topics?: string[]; brief_time?: string };
-  goals?: { spirits?: number; beer?: number; wine?: number; other?: number; problems?: string[]; notes?: string };
+  goals?: { spirits?: number; beer?: number; wine?: number; other?: number; lottery?: number; problems?: string[]; notes?: string };
 };
 export type Me = {
   user: { name: string; email: string };
@@ -64,14 +64,15 @@ export type ReportMatch = { from: string; subject: string };
 export type GmailSample = { id: string; from: string; email: string; subject: string; date: string; files: string[]; pattern: string; count: number };
 
 // ---------- the store's screens ----------
-type Totals = { sales: number; items: number; days: number; costed_sales: number; cost: number; profit: number; margin: number | null; coverage: number };
+type Totals = { sales: number; items: number; days: number; costed_sales: number; cost: number; profit: number; margin: number | null; coverage: number; lottery_sales: number; lottery_profit: number };
 export type SalesView = {
   empty: boolean; start: string; end: string; available: { first: string | null; last: string | null; days: number }; tax_included: boolean;
   totals: Totals; prev: Totals & { start: string; end: string }; comparable: boolean; change: { sales: number | null; items: number | null; profit: number | null };
   daily: { d: string; amount: number; has: boolean }[]; weekdays: { name: string; avg: number | null }[];
-  categories: { name: string; qty: number; amount: number; margin: number | null; target: number }[];
+  categories: { name: string; qty: number; amount: number; margin: number | null; target: number; profit: number | null; commission: boolean }[];
   departments: { name: string; qty: number; amount: number }[];
-  top: { name: string; size: string | null; qty: number; amount: number; avg_price: number | null; margin: number | null; target: number }[];
+  top: { name: string; size: string | null; category: string | null; qty: number; amount: number; avg_price: number | null; margin: number | null; target: number; profit: number | null; commission: boolean }[];
+  lottery_rate: number;
 };
 export type InvoiceRow = { id: number; distributor: string | null; invoice_no: string | null; invoice_date: string | null; total: number; source: string | null; status: string; created_at: string; lines: number; matched: number };
 export type CostChange = { name: string; size: string | null; distributor: string | null; date: string; was: number; now: number; diff: number; pct: number; price: number | null; margin: number | null };

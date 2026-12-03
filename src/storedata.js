@@ -6,6 +6,7 @@ import { importItems, importSales, storeStats } from './storeimport.js';
 import { stageInvoice, postInvoice } from './ingest.js';
 import { runBrain, briefText, decide, findingsSummary } from './brain.js';
 import { setSetting, getSetting } from './db.js';
+import { relinkProducts } from './storeimport.js';
 import { salesView, invoicesView, invoiceDetail, inventoryView, brainView } from './storeviews.js';
 
 const clean = (a) => a.map((v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v));
@@ -86,8 +87,13 @@ export class StoreData {
   async handle(action, b) {
     const db = this.db, store = Number(b.store?.id);
     switch (action) {
-      case 'items': return importItems(db, b.items || [], { date: b.date || null, note: b.note || 'item list' });
-      case 'sales': return importSales(db, b.sales || [], { file: b.file || null });
+      case 'items':
+        if (b.tax_in_amounts) await setSetting(db, 'sales_tax_in_amounts', '1');
+        return importItems(db, b.items || [], { date: b.date || null, note: b.note || 'item list' });
+      case 'sales':
+        if (b.tax_in_amounts) await setSetting(db, 'sales_tax_in_amounts', '1');
+        return importSales(db, b.sales || [], { file: b.file || null });
+      case 'relink': return { merged: await relinkProducts(db) };
       case 'invoice': {
         const staged = await stageInvoice(db, b.invoice || {}, { file_key: b.file_key || null, source: b.source || 'store upload' });
         if (staged.duplicate) return { duplicate: true, invoice_id: staged.id };

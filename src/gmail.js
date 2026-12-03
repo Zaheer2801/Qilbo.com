@@ -158,8 +158,12 @@ async function pullMessage(env, store, g, id, { send = null, onlySales = false, 
   const out = { id, subject, date: day, files: [] };
   if (onlySales && !sales) return { ...out, skipped: 'not a sales report' };
   if (range && day && (day < range.from || day > range.to)) return { ...out, skipped: 'outside the dates' };
-  for (const a of attachments(msg.payload)) {
+  const all = attachments(msg.payload);
+  // a sales email's logo or picture isn't a report when the email also carries a spreadsheet or PDF
+  const hasSheet = all.some((a) => /\.(csv|xlsx|pdf|txt)$/i.test(a.name));
+  for (const a of all) {
     if (a.size > 15 * 1024 * 1024 || !/\.(pdf|csv|xlsx|jpe?g|png|txt)$/i.test(a.name)) continue;
+    if (sales && hasSheet && /\.(jpe?g|png)$/i.test(a.name)) continue;
     const ref = `gmail:${id}:${a.name}`.slice(0, 250);
     if (await env.DB.prepare('SELECT 1 FROM store_files WHERE store_id=? AND source_ref=?').bind(store.id, ref).first()) { out.files.push({ file: a.name, status: 'already' }); continue; }
     const data = await g.api(`messages/${id}/attachments/${a.id}`);

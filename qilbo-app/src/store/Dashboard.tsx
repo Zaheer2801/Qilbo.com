@@ -416,7 +416,11 @@ function UploadCard({ me, reload, big = false }: { me: Me; reload: () => Promise
                 f.status === "processed" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400" : f.status === "failed" ? "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400" : "bg-[#F1F1F3] text-[#55565C] dark:bg-white/[0.06] dark:text-[#A1A1AA]")}>
                 {f.status === "processed" ? "Read" : f.status === "failed" ? "Couldn’t read" : "Received"}
               </span>
-              <ChevronRight className="w-4 h-4 text-[#C4C4CA]" />
+              <a href={`/api/store/file?id=${f.id}`} target="_blank" rel="noreferrer" className="text-[12px] text-[#74757B] hover:text-accent">Open</a>
+              {(f.kind === "items" || f.kind === "sales" || f.kind === "invoice") && (
+                <button onClick={async () => { await fetch("/api/store/file/reprocess", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: f.id }) }); reload(); }}
+                  className="text-[12px] text-[#74757B] hover:text-accent">Read again</button>
+              )}
             </div>
           ))}
         </div>

@@ -31,31 +31,40 @@ async function range(db, start, end) {
   return { start: s, end: e, available: { first, last, days: span?.days || 0 } };
 }
 
-async function totals(db, s, e, tax) {
+// Lottery earns a commission on what it sells (the owner's rate), not price minus cost; it carries no sales tax.
+const LOTTO = "(p.category = 'Lottery' AND COALESCE(p.cost, 0) <= 0)";
+export const isLotto = (category, cost) => category === 'Lottery' && !(cost > 0);
+
+async function totals(db, s, e, tax, rate = 0.04) {
   const it = await db.prepare('SELECT COALESCE(SUM(amount),0) a, COALESCE(SUM(qty),0) q, COUNT(DISTINCT sale_date) d FROM sales WHERE sale_date BETWEEN ? AND ?').bind(s, e).first();
   const dp = await db.prepare('SELECT COALESCE(SUM(amount),0) a FROM dept_sales WHERE sale_date BETWEEN ? AND ? AND department NOT LIKE \'%lotter%\'').bind(s, e).first();
   const cg = await db.prepare(`SELECT COALESCE(SUM(s.qty*p.cost),0) c, COALESCE(SUM(s.amount),0) a FROM sales s JOIN products p ON p.id=s.product_id
       WHERE s.sale_date BETWEEN ? AND ? AND p.cost IS NOT NULL AND p.cost > 0`).bind(s, e).first();
-  const sales = (it.a + dp.a) / (1 + tax);
+  const lo = await db.prepare(`SELECT COALESCE(SUM(s.amount),0) a FROM sales s JOIN products p ON p.id=s.product_id
+      WHERE s.sale_date BETWEEN ? AND ? AND ${LOTTO}`).bind(s, e).first();
+  const sales = (it.a - lo.a + dp.a) / (1 + tax) + lo.a;
   const costedSales = cg.a / (1 + tax);
+  const lottoProfit = lo.a * rate;
+  const profit = costedSales - cg.c + lottoProfit, base = costedSales + lo.a;
   return {
     sales: r2(sales), items: it.q, days: it.d,
-    costed_sales: r2(costedSales), cost: r2(cg.c),
-    profit: r2(costedSales - cg.c),
-    margin: costedSales > 0 ? +((costedSales - cg.c) / costedSales).toFixed(3) : null,
-    coverage: sales > 0 ? +(costedSales / sales).toFixed(3) : 0,
+    costed_sales: r2(costedSales), cost: r2(cg.c), lottery_sales: r2(lo.a), lottery_profit: r2(lottoProfit),
+    profit: r2(profit),
+    margin: base > 0 ? +(profit / base).toFixed(3) : null,
+    coverage: sales > 0 ? +(base / sales).toFixed(3) : 0,
   };
 }
 
 export async function salesView(db, { start, end, goals = {} } = {}) {
-  const g = { ...DEFAULT_GOALS, ...Object.fromEntries(Object.entries(goals || {}).filter(([, v]) => Number.isFinite(Number(v)))) };
+  const g = { ...DEFAULT_GOALS, ...Object.fromEntries(Object.entries(goals || {}).filter(([, v]) => v != null && v !== '' && Number.isFinite(Number(v)))) };
+  const rate = (Number(g.lottery) >= 0 ? Number(g.lottery) : 4) / 100;
   const tax = await taxOf(db);
   const rg = await range(db, start, end);
   if (!rg.end) return { empty: true, available: rg.available };
   const { start: s, end: e } = rg;
   const len = daysBetween(s, e);
   const pe = addDays(s, -1), ps = addDays(pe, -len);
-  const cur = await totals(db, s, e, tax), prev = await totals(db, ps, pe, tax);
+  const cur = await totals(db, s, e, tax, rate), prev = await totals(db, ps, pe, tax, rate);
 
   const dailyRows = (await db.prepare(`SELECT d, SUM(a) a FROM (
         SELECT sale_date d, amount a FROM sales WHERE sale_date BETWEEN ?1 AND ?2
@@ -69,10 +78,15 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
   for (const x of daily) if (x.has) { const w = new Date(x.d + 'T12:00:00Z').getUTCDay(); wk[w].a += x.amount; wk[w].n++; }
   const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name, i) => ({ name, avg: wk[i].n ? r2(wk[i].a / wk[i].n) : null }));
 
-  const cats = (await db.prepare(`SELECT COALESCE(NULLIF(p.category,''), NULLIF(p.department,''), 'Not matched') name, SUM(s.qty) qty, SUM(s.amount) amount,
+  const cats = (await db.prepare(`SELECT COALESCE(NULLIF(p.category,''), NULLIF(p.department,''), 'Not matched') name, SUM(s.qty) qty,
+        SUM(CASE WHEN ${LOTTO} THEN 0 ELSE s.amount END) taxed, SUM(CASE WHEN ${LOTTO} THEN s.amount ELSE 0 END) lotto,
         SUM(CASE WHEN p.cost > 0 THEN s.qty*p.cost END) cost, SUM(CASE WHEN p.cost > 0 THEN s.amount END) costed
-      FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.sale_date BETWEEN ? AND ? GROUP BY 1 ORDER BY amount DESC`).bind(s, e).all()).results
-    .map((c) => ({ target: g[goalKey(c.name)] / 100, name: c.name, qty: c.qty, amount: r2(c.amount / (1 + tax)), margin: c.costed > 0 ? +((c.costed / (1 + tax) - c.cost) / (c.costed / (1 + tax))).toFixed(3) : null }));
+      FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.sale_date BETWEEN ? AND ? GROUP BY 1`).bind(s, e).all()).results
+    .map((c) => {
+      const costed = (c.costed || 0) / (1 + tax), profit = costed - (c.cost || 0) + (c.lotto || 0) * rate, base = costed + (c.lotto || 0);
+      return { target: c.lotto > 0 && !c.costed ? rate : g[goalKey(c.name)] / 100, name: c.name, qty: c.qty, amount: r2((c.taxed || 0) / (1 + tax) + (c.lotto || 0)),
+        profit: base > 0 ? r2(profit) : null, margin: base > 0 ? +(profit / base).toFixed(3) : null, commission: c.lotto > 0 && !c.costed };
+    }).sort((a, b) => b.amount - a.amount);
   const depts = (await db.prepare('SELECT department name, SUM(qty) qty, SUM(amount) amount FROM dept_sales WHERE sale_date BETWEEN ? AND ? GROUP BY 1 ORDER BY amount DESC').bind(s, e).all()).results
     .map((d) => ({ ...d, amount: r2(d.amount / (1 + tax)) }));
 
@@ -80,12 +94,15 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
       FROM sales s LEFT JOIN products p ON p.id=s.product_id WHERE s.sale_date BETWEEN ? AND ?
       GROUP BY COALESCE(p.id, s.upc) ORDER BY amount DESC LIMIT 20`).bind(s, e).all()).results
     .map((t) => {
-      const amt = t.amount / (1 + tax), avg = t.qty ? amt / t.qty : null;
-      return { target: g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg), margin: t.cost > 0 && avg ? +((avg - t.cost) / avg).toFixed(3) : null };
+      const lotto = isLotto(t.category, t.cost);
+      const amt = lotto ? t.amount : t.amount / (1 + tax), avg = t.qty ? amt / t.qty : null;
+      const profit = lotto ? amt * rate : t.cost > 0 ? amt - t.qty * t.cost : null;
+      return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
+        profit: profit == null ? null : r2(profit), margin: profit == null || !amt ? null : +(profit / amt).toFixed(3), commission: lotto };
     });
 
   return {
-    empty: false, start: s, end: e, available: rg.available, tax_included: tax > 0,
+    empty: false, start: s, end: e, available: rg.available, tax_included: tax > 0, lottery_rate: rate,
     totals: cur, prev: { start: ps, end: pe, ...prev },
     // Compare only with a period that has about as many report days; a half-empty earlier period makes every number look like a jump.
     comparable: prev.days >= cur.days * 0.8,

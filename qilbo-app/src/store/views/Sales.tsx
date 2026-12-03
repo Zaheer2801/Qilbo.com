@@ -49,7 +49,7 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-[20px] font-semibold tracking-tight">Sales</h2>
-          <p className="text-[13px] text-[#8A8B91]">{day(data.start, { month: "short", day: "numeric" })} – {day(data.end, { month: "short", day: "numeric", year: "numeric" })} · {t.days} day{t.days === 1 ? "" : "s"} with reports{data.tax_included ? "" : " · before tax"}</p>
+          <p className="text-[13px] text-[#8A8B91]">{day(data.start, { month: "short", day: "numeric" })} – {day(data.end, { month: "short", day: "numeric", year: "numeric" })} · {t.days} day{t.days === 1 ? "" : "s"} with reports · before tax</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onImport && me.channels.gmail?.status === "connected" && (
@@ -71,14 +71,14 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
         <Stat label="Sales" icon={<DollarSign className="w-4 h-4" />} value={usd0(t.sales)} delta={data.change.sales} sub={data.comparable ? `vs ${usd0(data.prev.sales)} the period before` : "first period"} />
         <Stat label="Per day" icon={<BarChart3 className="w-4 h-4" />} value={usd0(avgDay)} sub={bestDay ? `${bestDay.name} is your best day` : ""} />
         <Stat label="Gross margin" icon={<Percent className="w-4 h-4" />} value={pct(t.margin)} tone={t.margin != null && t.margin < target ? "warn" : undefined}
-          sub={t.coverage < 0.95 ? `on ${pct(t.coverage, 0)} of sales with a cost` : `${usd0(t.profit)} profit`} />
+          sub={`${usd0(t.profit)} profit${t.lottery_profit ? ` (lottery ${usd0(t.lottery_profit)})` : ""}${t.coverage < 0.95 ? ` · on ${pct(t.coverage, 0)} of sales` : ""}`} />
         <Stat label="Items sold" icon={<ShoppingBag className="w-4 h-4" />} value={num(t.items)} delta={data.change.items} sub={data.comparable ? "units" : "units sold"} />
       </div>
 
       {t.coverage < 0.95 && (
         <div className="flex gap-3 p-3.5 rounded-2xl bg-[#F7F7F8] dark:bg-white/[0.03] text-[13px] text-[#55565C] dark:text-[#A1A1AA]">
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>Margin is worked out only on items with a cost ({pct(t.coverage, 0)} of sales). Costs come from your item list and invoices; send more invoices and this gets closer to the real number.</span>
+          <span>Profit and margin cover the items Qilbo has a cost for{t.lottery_sales ? ", plus lottery at your commission" : ""} ({pct(t.coverage, 0)} of sales). Items marked “needs cost” get one from your price book or invoices.</span>
         </div>
       )}
 
@@ -99,8 +99,9 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
                 <tr className="text-left text-[12px] text-[#9A9BA1] border-y border-[#F1F1F3] dark:border-white/[0.06]">
                   <th className="font-medium px-3 sm:px-5 py-2.5">Item</th>
                   <th className="font-medium px-3 py-2.5 text-right hidden sm:table-cell">Sold</th>
-                  <th className="font-medium px-3 py-2.5 text-right hidden sm:table-cell">Avg price</th>
+                  <th className="font-medium px-3 py-2.5 text-right hidden lg:table-cell">Avg price</th>
                   <th className="font-medium px-3 py-2.5 text-right">Sales</th>
+                  <th className="font-medium px-3 py-2.5 text-right hidden sm:table-cell">Profit</th>
                   <th className="font-medium px-3 sm:px-5 py-2.5 text-right">Margin</th>
                 </tr>
               </thead>
@@ -110,13 +111,17 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
                     <td className="px-3 sm:px-5 py-2.5">
                       <div className="flex items-center gap-3 min-w-0">
                         <span className="hidden sm:inline w-5 shrink-0 text-[12px] text-[#B4B5BA] tabular-nums">{i + 1}</span>
-                        <span className="min-w-0"><span className="block truncate max-w-[160px] sm:max-w-[280px]">{r.name}{r.size ? <span className="text-[#9A9BA1]"> · {r.size}</span> : null}</span><span className="sm:hidden block text-[12px] text-[#9A9BA1]">{num(r.qty)} sold · {usd(r.avg_price)}</span></span>
+                        <span className="min-w-0"><span className="block truncate max-w-[160px] sm:max-w-[280px]">{r.name}{r.size ? <span className="text-[#9A9BA1]"> · {r.size}</span> : null}</span><span className="sm:hidden block text-[12px] text-[#9A9BA1]">{num(r.qty)} sold · {r.profit != null ? `${usd0(r.profit)} profit` : "needs cost"}</span></span>
                       </div>
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{num(r.qty)}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{usd(r.avg_price)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums hidden lg:table-cell">{usd(r.avg_price)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums font-medium">{usd0(r.amount)}</td>
-                    <td className="px-3 sm:px-5 py-2.5 text-right"><MarginPill m={r.margin} target={r.target ?? target} /></td>
+                    <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{r.profit != null ? usd0(r.profit) : <span className="text-[12px] text-[#B4B5BA]">needs cost</span>}</td>
+                    <td className="px-3 sm:px-5 py-2.5 text-right">
+                      {r.commission ? <span title="Lottery commission" className="inline-flex h-6 px-2 items-center rounded-full text-[12px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#55565C] dark:text-[#A1A1AA] tabular-nums">{pct(r.margin, 0)} comm.</span>
+                        : r.margin != null ? <MarginPill m={r.margin} target={r.target ?? target} /> : <span className="text-[12px] text-[#B4B5BA]">—</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -124,9 +129,9 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
           </div>
         </Panel>
         <div className="space-y-4">
-          <Panel title="By category">
+          <Panel title="By category" sub={`Sales · profit · margin${data.totals.lottery_sales ? ` · lottery at ${pct(data.lottery_rate, 0)} commission` : ""}`}>
             {data.categories.length ? (
-              <Bars rows={data.categories.slice(0, 8).map((c) => ({ label: c.name, value: c.amount, note: c.margin != null ? pct(c.margin, 0) : undefined }))} />
+              <Bars rows={data.categories.slice(0, 8).map((c) => ({ label: c.name, value: c.amount, note: c.profit != null ? `${usd0(c.profit)} · ${pct(c.margin, 0)}${c.commission ? " comm." : ""}` : "needs cost" }))} />
             ) : <p className="text-[13px] text-[#9A9BA1]">No item sales in this range.</p>}
           </Panel>
           {data.departments.length > 0 && (

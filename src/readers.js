@@ -223,7 +223,36 @@ const SALES_FIELDS = ['upc', 'sku', 'name', 'variation', 'category', 'sold', 'gr
 function cell(r, i) { return i == null ? '' : String(r[i] ?? '').trim(); }
 
 // Item list: one row per item with barcode, name, size, category, price, cost and on-hand count when given.
+// NRS back-office pricebook export: price and cost in cents ("cents", "cost_cents", per "qty" / "cost_qty" units),
+// the department, and a scrambled UPC (NRS hides barcodes in this download), kept as a reference for re-imports.
+function readNrsPricebook(rows, h) {
+  const header = rows[h].map(norm);
+  const col = (n) => header.indexOf(n);
+  const c = { upc: col('upc'), dept: col('department'), qty: col('qty'), cents: col('cents'), name: col('name'), size: col('size'), cq: col('cost qty'), cc: col('cost cents') };
+  const items = [];
+  for (const r of rows.slice(h + 1)) {
+    const name = cell(r, c.name);
+    if (!name) continue;
+    const per = (n) => (n > 0 ? n : 1);
+    const cents = num(cell(r, c.cents)), costCents = num(cell(r, c.cc));
+    const rawUpc = cell(r, c.upc).replace(/"/g, '').trim();
+    const upc = cleanUpc(rawUpc);
+    items.push({
+      upc, ref: upc ? null : rawUpc ? 'nrs:' + rawUpc.split('|')[0].slice(0, 64) : null, sku: null, name,
+      size: cell(r, c.size) || null,
+      category: cell(r, c.dept) || null,
+      price: cents > 0 ? +(cents / 100 / per(num(cell(r, c.qty)))).toFixed(2) : null,
+      cost: costCents > 0 ? +(costCents / 100 / per(num(cell(r, c.cq)))).toFixed(2) : null,
+      cost_known: true, // this list is the store's own price book: no cost here means no cost
+      on_hand: null,
+    });
+  }
+  return { items, pos: 'NRS', columns: { upc: 'Upc (scrambled by NRS)', name: 'Name', size: 'size', category: 'Department', price: 'cents', cost: 'cost_cents' } };
+}
+
 export function readItems(rows) {
+  const nrs = rows.slice(0, 5).findIndex((r) => { const h = r.map(norm); return h.includes('cents') && h.includes('cost cents') && h.includes('name'); });
+  if (nrs >= 0) return readNrsPricebook(rows, nrs);
   const h = findHeader(rows);
   if (h < 0) throw new Error('I couldn’t find the column names (like Name, UPC, Price) in this file.');
   const header = rows[h], map = mapColumns(header, ITEM_FIELDS);
@@ -292,6 +321,7 @@ export function readSales(rows, { name = '', date = null } = {}) {
 
 // Item list or sales report? Decided by the columns when the owner didn't say.
 export function looksLike(rows) {
+  if (rows.slice(0, 5).some((r) => { const h = r.map(norm); return h.includes('cents') && h.includes('cost cents'); })) return 'items';
   const h = findHeader(rows);
   if (h < 0) return null;
   const m = mapColumns(rows[h]);

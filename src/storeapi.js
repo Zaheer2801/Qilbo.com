@@ -59,7 +59,7 @@ export function cleanSection(name, a = {}) {
       brief_time: /^\d{2}:\d{2}$/.test(a.brief_time || '') ? a.brief_time : '08:00',
     };
     case 'goals': return {
-      spirits: pct(a.spirits, 35), beer: pct(a.beer, 20), wine: pct(a.wine, 30), other: pct(a.other, 30),
+      spirits: pct(a.spirits, 35), beer: pct(a.beer, 20), wine: pct(a.wine, 30), other: pct(a.other, 30), lottery: (() => { const n = parseFloat(a.lottery); return Number.isFinite(n) ? Math.max(0, Math.min(20, Math.round(n * 10) / 10)) : 4; })(),
       problems: many(a.problems, OPTIONS.problems), notes: clean(a.notes, 500),
     };
     default: return null;
@@ -251,6 +251,16 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     return new Response(obj.body, { headers: { 'content-type': f.mime || 'application/octet-stream', 'content-disposition': `inline; filename="${String(f.file_name || 'file').replace(/[^\w.() -]/g, '_')}"`, 'cache-control': 'private, no-store' } });
   }
 
+  // Read an uploaded file again (after Qilbo learns a format better), e.g. an NRS price book.
+  if (p === '/api/store/file/reprocess' && m === 'POST') {
+    const b = await body();
+    const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
+    const f = await db.prepare('SELECT id FROM store_files WHERE id=? AND store_id=?').bind(Number(b.id), u.store_id).first();
+    if (!f) return json({ ok: false, error: 'file not found' }, 404);
+    const r = await processStoreFile(env, st, f.id);
+    return json({ ok: r.status !== 'error', status: r.status, message: r.message || null, note: r.note || null });
+  }
+
   if (p === '/api/store/upload' && m === 'POST') {
     let form;
     try { form = await req.formData(); } catch { return json({ ok: false, error: 'Bad upload' }, 400); }
@@ -273,7 +283,7 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     const q = url.searchParams, ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
     let og = {};
     try { og = JSON.parse(st.onboarding || '{}').goals || {}; } catch { og = {}; }
-    const goals = { spirits: og.spirits, beer: og.beer, wine: og.wine, other: og.other };
+    const goals = { spirits: og.spirits, beer: og.beer, wine: og.wine, other: og.other, lottery: og.lottery };
     try {
       if (p === '/api/store/view/sales' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_sales', { start: ymd(q.get('start')), end: ymd(q.get('end')), goals })).view });
       if (p === '/api/store/view/invoices' && m === 'GET') return json({ ok: true, ...(await storeCall(env, st, 'view_invoices')).view });

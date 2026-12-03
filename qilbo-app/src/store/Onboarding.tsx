@@ -329,6 +329,12 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
                     </Field>
                   ))}
                 </div>
+                <Field label="Lottery commission" hint="What the lottery pays you on scratch-off and ticket sales. Qilbo counts this as your lottery profit.">
+                  <div className="relative w-40">
+                    <Input type="number" min={0} max={20} step={0.1} value={a.goals?.lottery ?? 4} onChange={(e) => up("goals", { lottery: Number(e.target.value) })} className="pr-8" />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-[#9A9BA1]">%</span>
+                  </div>
+                </Field>
                 <div>
                   <Label>What gives you the most headaches? <span className="text-[#9A9BA1] font-normal">(pick any)</span></Label>
                   <div className="flex flex-wrap gap-2">
@@ -428,7 +434,7 @@ function Review({ a, me, onEdit }: { a: Answers; me: Me; onEdit: (i: number) => 
     { step: 3, title: "Invoices", lines: (a.invoices?.distributors || []).length ? (a.invoices?.distributors || []).map((d) => `${d.name}: ${methodLabel(d.method)}${d.portal ? ` (${d.portal})` : ""}`) : ["No distributors picked"] },
     { step: 4, title: "Invoice inbox", lines: usesEmail(a) ? [a.inbox?.email || "No email given", a.inbox?.choice === "connect" ? (me.channels.gmail?.status === "connected" ? `Gmail connected (${me.channels.gmail.account})` : "Connect Gmail (not finished)") : a.inbox?.choice === "forward" ? `Forward to ${me.channels.forward_email}` : "Decide later"] : ["Nothing by email"] },
     { step: 5, title: "Notifications", lines: [(a.notify?.channels || []).map((c) => (c === "telegram" ? `Telegram${me.channels.telegram ? " ✓" : " (not linked yet)"}` : `Email to ${a.notify?.email || me.user.email}`)).join(" + ") || "None picked", `Morning brief at ${fmtTime(a.notify?.brief_time || "08:00")}`, (a.notify?.topics || []).map((t) => TOPICS[t]?.title).join(", ")] },
-    { step: 6, title: "Margin goals", lines: [`Spirits ${a.goals?.spirits ?? 35}% · Beer ${a.goals?.beer ?? 20}% · Wine ${a.goals?.wine ?? 30}% · Other ${a.goals?.other ?? 30}%`, (a.goals?.problems || []).join(" · ")] },
+    { step: 6, title: "Margin goals", lines: [`Spirits ${a.goals?.spirits ?? 35}% · Beer ${a.goals?.beer ?? 20}% · Wine ${a.goals?.wine ?? 30}% · Other ${a.goals?.other ?? 30}% · Lottery commission ${a.goals?.lottery ?? 4}%`, (a.goals?.problems || []).join(" · ")] },
   ];
   return (
     <div className="rounded-2xl border border-[#EAEAEC] dark:border-white/[0.07] divide-y divide-[#F1F1F3] dark:divide-white/[0.06]">
@@ -449,7 +455,7 @@ function withDefaults(me: Me): Answers {
     ...a,
     store: { registers: 1, open: "09:00", close: "22:00", ...a.store, name: a.store?.name || me.store.name },
     notify: { channels: ["telegram"], topics: ["morning_brief", "low_stock", "price_changes", "invoices_read"], brief_time: "08:00", email: me.user.email, ...a.notify },
-    goals: { spirits: 35, beer: 20, wine: 30, other: 30, problems: [], ...a.goals },
+    goals: { spirits: 35, beer: 20, wine: 30, other: 30, lottery: 4, problems: [], ...a.goals },
     invoices: { distributors: [], ...a.invoices },
   };
 }

@@ -68,7 +68,7 @@ async function readSheet(env, store, f, bytes) {
   if (kind === 'items') {
     const { items, pos, columns } = readItems(rows);
     if (!items.length) throw new Error('no items found under the column names');
-    const r = await storeCall(env, store, 'items', { items, date: (f.created_at || '').slice(0, 10) || todayLocal() });
+    const r = await storeCall(env, store, 'items', { items, date: (f.created_at || '').slice(0, 10) || todayLocal(), tax_in_amounts: pos === 'NRS' });
     const got = [items.some((i) => i.price != null) && 'prices', items.some((i) => i.cost != null) && 'costs', r.counted && 'counts'].filter(Boolean);
     return {
       status: 'processed', kind, result: r,
@@ -84,7 +84,8 @@ async function readSheet(env, store, f, bytes) {
     d.setUTCDate(d.getUTCDate() - 1);
     for (const s of sales) if (!s.date) s.date = d.toISOString().slice(0, 10);
   }
-  const r = await storeCall(env, store, 'sales', { sales, file: f.file_key });
+  // NRS 'Total Amount' includes sales tax: the store's numbers take it out
+  const r = await storeCall(env, store, 'sales', { sales, file: f.file_key, tax_in_amounts: pos === 'NRS' });
   const range = r.from === r.to ? r.from : `${r.from} to ${r.to}`;
   const summary = period && r.days === 1 && period.from !== period.to; // one total for several days
   if (r.from) await env.DB.prepare('UPDATE store_files SET report_date=? WHERE id=?').bind(r.to, f.id).run();
