@@ -218,7 +218,8 @@ export default {
       // 0d. New stores' own accounts, onboarding and dashboard (organic signup at /start)
       if (p.startsWith('/api/store/')) return await handleStoreApi(req, env, url, ctx, { send });
       if ((p === '/start' || p.startsWith('/start/')) && req.method === 'GET' && env.ASSETS) {
-        return env.ASSETS.fetch(new Request(url.origin + '/index.html', req));
+        // Ask for '/' (not /index.html): Cloudflare answers /index.html with a redirect to '/', which would drop /start.
+        return env.ASSETS.fetch(new Request(url.origin + '/', req));
       }
 
       // 4. Authentication: Login & Logout
