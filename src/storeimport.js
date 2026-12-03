@@ -204,6 +204,15 @@ export async function importSales(db, sales, { file = null } = {}) {
 // One item, one row: a product first seen in a sales report (real barcode, no cost) is folded into the price-book
 // item with the same name and size (or the same name and a price within 20%), which keeps its cost and department.
 export async function relinkProducts(db) {
+  // open-key items named after a department ("LOTTERY+ SCRATCH OFF", "Tobacco") belong to that department
+  const keys = (await db.prepare("SELECT id, name, category FROM products WHERE COALESCE(cost, 0) <= 0").all()).results;
+  const fix = [];
+  for (const r of keys) {
+    if (String(r.name).trim().split(/\s+/).length > 3) continue;
+    const hit = DEPT_CATEGORY.find(([re]) => re.test(r.name));
+    if (hit && hit[1] !== r.category) fix.push(db.prepare('UPDATE products SET category=? WHERE id=?').bind(hit[1], r.id));
+  }
+  if (fix.length) await chunked(db, fix);
   const [p, u] = await db.batch([
     db.prepare('SELECT id, name, size, price, cost FROM products'),
     db.prepare('SELECT upc, product_id FROM product_upcs'),
