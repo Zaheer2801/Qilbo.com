@@ -50,6 +50,16 @@ export async function storeCall(env, store, action, body = {}) {
   return out;
 }
 
+const WRITES = new Set(['items', 'sales', 'relink', 'invoice', 'brain', 'decide', 'setting', 'post', 'drop', 'reset']);
+const EXTRA_SQL = `
+CREATE TABLE IF NOT EXISTS view_cache (key TEXT PRIMARY KEY, version TEXT, json TEXT);
+CREATE INDEX IF NOT EXISTS idx_findings_product ON findings(product_id);
+CREATE INDEX IF NOT EXISTS idx_upcs_product ON product_upcs(product_id);
+CREATE INDEX IF NOT EXISTS idx_alerts_product ON price_alerts(product_id);
+CREATE INDEX IF NOT EXISTS idx_pol_product ON purchase_order_lines(product_id);
+CREATE INDEX IF NOT EXISTS idx_codes_product ON product_codes(product_id);
+`;
+
 export class StoreData {
   constructor(state, env) {
     this.state = state;
@@ -61,6 +71,7 @@ export class StoreData {
   async init(store) {
     if (!this.ready) {
       this.state.storage.sql.exec(STORE_SCHEMA);
+      this.state.storage.sql.exec(EXTRA_SQL);
       for (const [k, v] of Object.entries(STORE_DEFAULTS)) {
         if ((await getSetting(this.db, k)) == null) await setSetting(this.db, k, v);
       }
@@ -84,7 +95,29 @@ export class StoreData {
     }
   }
 
+  // Screens are read often and data changes rarely: keep each screen's answer until the next change.
+  // (Every row read counts against the Durable Objects quota.)
   async handle(action, b) {
+    const db = this.db;
+    if (action.startsWith('view_')) {
+      const { store: _s, ...rest } = b;
+      const key = action + ':' + JSON.stringify(rest);
+      const ver = (await getSetting(db, 'data_version')) || '0';
+      const hit = await db.prepare('SELECT json FROM view_cache WHERE key=? AND version=?').bind(key, ver).first();
+      if (hit) return JSON.parse(hit.json);
+      const out = await this.run(action, b);
+      await db.prepare('INSERT OR REPLACE INTO view_cache(key, version, json) VALUES (?,?,?)').bind(key, ver, JSON.stringify(out)).run();
+      return out;
+    }
+    const out = await this.run(action, b);
+    if (WRITES.has(action)) {
+      await setSetting(db, 'data_version', String(Date.now()));
+      await db.prepare('DELETE FROM view_cache').run();
+    }
+    return out;
+  }
+
+  async run(action, b) {
     const db = this.db, store = Number(b.store?.id);
     switch (action) {
       case 'items':

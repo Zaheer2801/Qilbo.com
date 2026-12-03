@@ -268,36 +268,32 @@ export async function relinkProducts(db) {
     if (!idx.base.has(b)) idx.base.set(b, []);
     idx.base.get(b).push({ id: r.id, size: sizeOf(k), price: r.price, cost: r.cost });
   }
-  const stmts = [];
-  let merged = 0;
+  const pairs = [];
   const taken = new Set();
   for (const r of p.results) {
     if (!real.has(r.id) || refOnly.has(r.id) || r.cost > 0) continue;
     const to = findByName(idx, r.name, r.size, r.price) || fuzzyFind(idx, r.name, r.size, r.price);
     if (!to || to === r.id || taken.has(to)) continue;
     taken.add(to);
-    merged++;
-    stmts.push(
-      db.prepare('UPDATE sales SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE OR IGNORE product_upcs SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('DELETE FROM product_upcs WHERE product_id=?').bind(r.id),
-      db.prepare('UPDATE invoice_lines SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE stock_counts SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE adjustments SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE findings SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE OR IGNORE product_codes SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE OR IGNORE price_book SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('UPDATE OR IGNORE price_alerts SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('DELETE FROM product_codes WHERE product_id=?').bind(r.id),
-      db.prepare('DELETE FROM price_book WHERE product_id=?').bind(r.id),
-      db.prepare('DELETE FROM price_alerts WHERE product_id=?').bind(r.id),
-      db.prepare('DELETE FROM category_review_suggestions WHERE product_id=?').bind(r.id),
-      db.prepare('UPDATE OR IGNORE purchase_order_lines SET product_id=? WHERE product_id=?').bind(to, r.id),
-      db.prepare('DELETE FROM purchase_order_lines WHERE product_id=?').bind(r.id),
-      db.prepare('DELETE FROM products WHERE id=?').bind(r.id),
-    );
+    pairs.push([r.id, to]);
   }
-  if (stmts.length) await chunked(db, stmts);
+  const merged = pairs.length;
+  if (merged) {
+    // one pass per table (a mapping table), not one per product: far fewer rows read
+    const M = 'SELECT dst FROM relink_map WHERE src = product_id', IN = 'product_id IN (SELECT src FROM relink_map)';
+    await chunked(db, [db.prepare('CREATE TABLE IF NOT EXISTS relink_map (src INTEGER PRIMARY KEY, dst INTEGER)'), db.prepare('DELETE FROM relink_map'),
+      ...pairs.map(([a2, b2]) => db.prepare('INSERT INTO relink_map(src, dst) VALUES (?,?)').bind(a2, b2))]);
+    await chunked(db, [
+      ...['sales', 'invoice_lines', 'stock_counts', 'adjustments', 'findings'].map((t) => db.prepare(`UPDATE ${t} SET product_id = (${M}) WHERE ${IN}`)),
+      ...['product_upcs', 'product_codes', 'price_book', 'price_alerts', 'purchase_order_lines'].flatMap((t) => [
+        db.prepare(`UPDATE OR IGNORE ${t} SET product_id = (${M}) WHERE ${IN}`),
+        db.prepare(`DELETE FROM ${t} WHERE ${IN}`),
+      ]),
+      db.prepare(`DELETE FROM category_review_suggestions WHERE ${IN}`),
+      db.prepare('DELETE FROM products WHERE id IN (SELECT src FROM relink_map)'),
+      db.prepare('DELETE FROM relink_map'),
+    ]);
+  }
   return merged;
 }
 
