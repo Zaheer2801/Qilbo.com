@@ -243,6 +243,14 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     return Response.redirect(`https://t.me/${bot}?start=${st.intake_token}`, 302);
   }
 
+  // The store's own uploaded or emailed file, to look at or download again.
+  if (p === '/api/store/file' && m === 'GET') {
+    const f = await db.prepare('SELECT file_key, file_name, mime FROM store_files WHERE id=? AND store_id=?').bind(Number(url.searchParams.get('id')), u.store_id).first();
+    const obj = f?.file_key && env.FILES ? await env.FILES.get(f.file_key) : null;
+    if (!obj) return json({ ok: false, error: 'file not found' }, 404);
+    return new Response(obj.body, { headers: { 'content-type': f.mime || 'application/octet-stream', 'content-disposition': `inline; filename="${String(f.file_name || 'file').replace(/[^\w.() -]/g, '_')}"`, 'cache-control': 'private, no-store' } });
+  }
+
   if (p === '/api/store/upload' && m === 'POST') {
     let form;
     try { form = await req.formData(); } catch { return json({ ok: false, error: 'Bad upload' }, 400); }

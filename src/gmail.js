@@ -37,7 +37,7 @@ export async function unseal(env, sealed) {
 // Step 1: send the owner to Google. The state carries the store, an expiry and where to come back, signed.
 export async function gmailStartUrl(env, user, origin, back = 'app', hint = '') {
   if (!gmailReady(env)) return { ok: false, error: 'Gmail connect is not set up yet. Use your forwarding address for now.' };
-  const v = `${user.store_id}.${Date.now() + 15 * 60e3}.${back}`;
+  const v = `${user.store_id}.${Date.now() + 60 * 60e3}.${back}`;
   const state = `${v}.${await hmac(env, v)}`;
   const q = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, origin), response_type: 'code', scope: SCOPE,
