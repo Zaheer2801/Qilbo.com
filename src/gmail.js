@@ -106,50 +106,124 @@ function attachments(part, out = []) {
 }
 const header = (msg, n) => (msg.payload?.headers || []).find((h) => h.name.toLowerCase() === n)?.value || '';
 
-// Pull new invoice / sales-report attachments for one store. Safe to run often: each attachment is filed once.
-export async function gmailSync(env, store, { send = null, days = 14, max = 25 } = {}) {
-  const conn = await env.DB.prepare("SELECT * FROM store_connections WHERE store_id=? AND kind='gmail' AND status='connected'").bind(store.id).first();
-  if (!conn) return { ok: false, error: 'Gmail is not connected' };
-  if (!gmailReady(env)) return { ok: false, error: 'Gmail connect is not set up' };
+// The day a sales report is for. POS emails name it in the subject ("Daily Sales Report Oct 19, 2026 for …",
+// "… 10/19/2026"); without that, the email's own date.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export function subjectDate(subject = '') {
+  const pad = (n) => String(n).padStart(2, '0');
+  const ok = (y, m, d) => (m >= 1 && m <= 12 && d >= 1 && d <= 31 ? `${y}-${pad(m)}-${pad(d)}` : null);
+  let x = String(subject).match(/([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/);
+  if (x && MONTHS.includes(x[1].slice(0, 3).toLowerCase())) return ok(+x[3], MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()) + 1, +x[2]);
+  x = String(subject).match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (x) return ok(+x[1], +x[2], +x[3]);
+  x = String(subject).match(/(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (x) return ok(+x[3], +x[1], +x[2]);
+  return null;
+}
+
+// A Gmail client for one store, or why there isn't one.
+async function gmailFor(env, store) {
+  const conn = await env.DB.prepare("SELECT * FROM store_connections WHERE store_id=? AND kind='gmail' AND status IN ('connected','error') AND secret IS NOT NULL").bind(store.id).first();
+  if (!conn) return { error: 'Gmail is not connected' };
+  if (!gmailReady(env)) return { error: 'Gmail connect is not set up' };
   let answers = {};
   try { answers = JSON.parse(store.onboarding || '{}'); } catch { answers = {}; }
   let token;
   try { token = await accessToken(env, conn); }
   catch (e) {
     await env.DB.prepare("UPDATE store_connections SET status='error', note=? WHERE id=?").bind(String(e.message), conn.id).run();
-    return { ok: false, error: e.message };
+    return { error: e.message };
   }
   const api = (path) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/' + path, { headers: { authorization: 'Bearer ' + token } }).then((r) => r.json());
-  const list = await api('messages?maxResults=' + max + '&q=' + encodeURIComponent(gmailQuery(answers, days)));
-  const posFrom = salesSenders(answers).map((e) => e.toLowerCase());
+  return { conn, answers, api };
+}
+
+const isSalesMail = (answers, from, subject) =>
+  salesSenders(answers).some((e) => from.includes(e.toLowerCase())) || /sales report|daily sales|item sales|z.?report/i.test(subject);
+
+// File every useful attachment of one email once (exactly like an upload). onlySales: skip anything that isn't a
+// sales report; range: only reports dated inside [from, to].
+async function pullMessage(env, store, g, id, { send = null, onlySales = false, range = null } = {}) {
+  const msg = await g.api(`messages/${id}?format=full`);
+  const from = header(msg, 'from').toLowerCase(), subject = header(msg, 'subject');
+  const sales = isSalesMail(g.answers, from, subject);
+  const mailDate = new Date(Number(msg.internalDate || Date.now())).toISOString().slice(0, 10);
+  const day = sales ? subjectDate(subject) || mailDate : null;
+  const out = { id, subject, date: day, files: [] };
+  if (onlySales && !sales) return { ...out, skipped: 'not a sales report' };
+  if (range && day && (day < range.from || day > range.to)) return { ...out, skipped: 'outside the dates' };
+  for (const a of attachments(msg.payload)) {
+    if (a.size > 15 * 1024 * 1024 || !/\.(pdf|csv|xlsx|jpe?g|png|txt)$/i.test(a.name)) continue;
+    const ref = `gmail:${id}:${a.name}`.slice(0, 250);
+    if (await env.DB.prepare('SELECT 1 FROM store_files WHERE store_id=? AND source_ref=?').bind(store.id, ref).first()) { out.files.push({ file: a.name, status: 'already' }); continue; }
+    const data = await g.api(`messages/${id}/attachments/${a.id}`);
+    if (!data.data) continue;
+    const bytes = unb64u(data.data);
+    const hint = sales ? 'sales' : guessKind(a.name, a.mime) === 'other' ? 'invoice' : '';
+    const r = await saveStoreFile(env, store, { bytes, name: a.name, mime: a.mime, kind: hint, source: 'gmail', date: hint === 'sales' ? day : null });
+    if (!r.ok) continue;
+    await env.DB.prepare('UPDATE store_files SET source_ref=? WHERE id=?').bind(ref, r.id).run();
+    let status = 'received';
+    if (env.STORE_DATA) {
+      const x = await processStoreFile(env, store, r.id, { bytes }).catch(() => null);
+      if (x && send) await afterFile(env, store, x, send).catch(() => {});
+      status = x?.status || 'received';
+    }
+    out.files.push({ file: a.name, kind: r.kind, status, saved: true });
+  }
+  return out;
+}
+
+// Pull new invoice / sales-report attachments for one store. Safe to run often: each attachment is filed once.
+export async function gmailSync(env, store, { send = null, days = 14, max = 25 } = {}) {
+  const g = await gmailFor(env, store);
+  if (g.error) return { ok: false, error: g.error };
+  const list = await g.api('messages?maxResults=' + max + '&q=' + encodeURIComponent(gmailQuery(g.answers, days)));
   let found = 0, saved = 0;
   const results = [];
   for (const { id } of list.messages || []) {
-    const msg = await api(`messages/${id}?format=full`);
-    const from = header(msg, 'from').toLowerCase(), subject = header(msg, 'subject');
-    for (const a of attachments(msg.payload)) {
-      if (a.size > 15 * 1024 * 1024 || !/\.(pdf|csv|xlsx|jpe?g|png|txt)$/i.test(a.name)) continue;
-      found++;
-      const ref = `gmail:${id}:${a.name}`.slice(0, 250);
-      if (await env.DB.prepare('SELECT 1 FROM store_files WHERE store_id=? AND source_ref=?').bind(store.id, ref).first()) continue;
-      const data = await api(`messages/${id}/attachments/${a.id}`);
-      if (!data.data) continue;
-      const bytes = unb64u(data.data);
-      const hint = posFrom.some((e) => from.includes(e)) || /sales report|daily sales|item sales|z.?report/i.test(subject) ? 'sales' : guessKind(a.name, a.mime) === 'other' ? 'invoice' : '';
-      const date = new Date(Number(msg.internalDate || Date.now())).toISOString().slice(0, 10);
-      const r = await saveStoreFile(env, store, { bytes, name: a.name, mime: a.mime, kind: hint, source: 'gmail', date: hint === 'sales' ? date : null });
-      if (!r.ok) continue;
-      await env.DB.prepare('UPDATE store_files SET source_ref=? WHERE id=?').bind(ref, r.id).run();
-      saved++;
-      if (env.STORE_DATA) {
-        const x = await processStoreFile(env, store, r.id, { bytes }).catch(() => null);
-        if (x && send) await afterFile(env, store, x, send).catch(() => {});
-        results.push({ file: a.name, kind: r.kind, status: x?.status || 'received' });
-      }
-    }
+    const m = await pullMessage(env, store, g, id, { send });
+    for (const f of m.files) { found++; if (f.saved) { saved++; results.push(f); } }
   }
-  await env.DB.prepare("UPDATE store_connections SET last_sync=datetime('now'), status='connected', note=? WHERE id=?").bind(`${saved} new of ${found} attachments`, conn.id).run();
+  await env.DB.prepare("UPDATE store_connections SET last_sync=datetime('now'), status='connected', note=? WHERE id=?").bind(`${saved} new of ${found} attachments`, g.conn.id).run();
   return { ok: true, found, saved, results };
+}
+
+// Bringing in past sales reports for dates the owner picks. Step 1 finds the emails (ids only, cheap);
+// step 2 reads them a few at a time so a year of reports never hits a time limit.
+const gday = (d, add = 0) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + add); return t.toISOString().slice(0, 10).replace(/-/g, '/'); };
+export function salesRangeQuery(answers, from, to) {
+  const senders = salesSenders(answers);
+  const words = 'subject:("daily sales" OR "sales report" OR "item sales" OR "z report")';
+  const who = senders.length ? `from:(${senders.join(' OR ')}) OR ` : '';
+  // reports are often emailed the morning after, so look one day past the end
+  return `has:attachment after:${gday(from, -1)} before:${gday(to, 2)} (${who}${words}) -in:chats`;
+}
+export async function gmailSalesScan(env, store, { from, to }) {
+  const g = await gmailFor(env, store);
+  if (g.error) return { ok: false, error: g.error };
+  const q = salesRangeQuery(g.answers, from, to);
+  const ids = [];
+  let page = '';
+  for (let i = 0; i < 6; i++) {
+    const r = await g.api(`messages?maxResults=100&q=${encodeURIComponent(q)}${page ? '&pageToken=' + page : ''}`);
+    if (r.error) return { ok: false, error: r.error.message || 'Gmail search failed' };
+    for (const m of r.messages || []) ids.push(m.id);
+    if (!r.nextPageToken) break;
+    page = r.nextPageToken;
+  }
+  return { ok: true, ids, account: g.conn.account, more: !!page && ids.length >= 600 };
+}
+export async function gmailSalesBatch(env, store, { ids, from, to }) {
+  const g = await gmailFor(env, store);
+  if (g.error) return { ok: false, error: g.error };
+  const results = [];
+  for (const id of (ids || []).slice(0, 5)) {
+    try { results.push(await pullMessage(env, store, g, String(id), { onlySales: true, range: { from, to } })); }
+    catch (e) { results.push({ id, error: String(e.message || e) }); }
+  }
+  await env.DB.prepare("UPDATE store_connections SET last_sync=datetime('now'), status='connected' WHERE id=?").bind(g.conn.id).run();
+  return { ok: true, results };
 }
 
 // Every hour: each store with Gmail connected.

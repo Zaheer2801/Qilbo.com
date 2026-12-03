@@ -9,6 +9,7 @@ import { QilboLogo } from "../components/ui/QilboLogo";
 import { storeApi, go, type Me, type Answers, type Distributor } from "./api";
 import { Card, Button, Field, Input, Choice, Chip, Segmented, Note, Copy, cx } from "./ui";
 import { TelegramConnect, GmailConnect } from "./Connect";
+import GmailImport from "./GmailImport";
 import { SALES_SOURCES, INVOICE_METHODS, TOPICS, POS_TIPS, salesLabel, methodLabel } from "./labels";
 
 const STEP_INFO = [
@@ -38,6 +39,8 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
   const [errors, setErrors] = useState<string[]>([]);
   const [customDist, setCustomDist] = useState("");
   const gmailFlag = useMemo(() => new URLSearchParams(window.location.search).get("gmail"), []);
+  const [importing, setImporting] = useState(gmailFlag === "connected");
+  const [imported, setImported] = useState<{ from: string; to: string } | null>(null);
 
   // back from Google: jump to the inbox step and refresh the connection
   useEffect(() => {
@@ -251,7 +254,10 @@ export default function Onboarding({ me, reload }: { me: Me; reload: () => Promi
                 title={usesEmail(a) ? "Let Qilbo read your invoice emails" : "Your Qilbo inbox"}
                 sub={usesEmail(a) ? "Invoices and sales reports that land in your email get picked up automatically." : "You told us nothing comes by email, so this step is optional. Here’s your address in case that changes."}
               >
-                {gmailFlag === "connected" && <Note tone="good" icon={<Check className="w-4 h-4" />}>Gmail connected{me.channels.gmail?.account ? ` (${me.channels.gmail.account})` : ""}. Qilbo checks it every hour.</Note>}
+                {gmailFlag === "connected" && <Note tone="good" icon={<Check className="w-4 h-4" />}>Gmail connected{me.channels.gmail?.account ? ` (${me.channels.gmail.account})` : ""}. Qilbo checks it every hour.{imported ? " Your past sales reports are in, and you’ll see them on your dashboard when you finish." : <> <button type="button" className="underline font-medium" onClick={() => setImporting(true)}>Bring in past sales reports</button></>}</Note>}
+                {importing && me.channels.gmail?.status === "connected" && (
+                  <GmailImport me={me} onClose={() => setImporting(false)} onDone={(r) => { setImported(r); setImporting(false); }} />
+                )}
                 {gmailFlag === "error" && <Note tone="warn">Gmail didn’t connect. Try again, or use your forwarding address below.</Note>}
                 {usesEmail(a) && (
                   <>

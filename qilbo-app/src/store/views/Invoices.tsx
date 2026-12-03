@@ -5,7 +5,7 @@ import { cx } from "../ui";
 import GetData from "./GetData";
 import { useLoad, Panel, Stat, Bars, MarginPill, Loading, ErrorBox, Empty, Search, usd, usd0, num, day } from "./common";
 
-export default function Invoices({ onUpload, target = 0.35, me, onConnections, reloadMe }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void }) {
+export default function Invoices({ onUpload, target = 0.35, me, onConnections, reloadMe, onImport }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void; onImport?: () => void }) {
   const { data, error, loading, reload } = useLoad<InvoicesView>(() => storeApi.invoices());
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<number | null>(null);
@@ -20,7 +20,7 @@ export default function Invoices({ onUpload, target = 0.35, me, onConnections, r
     return (
       <Empty icon={<Receipt className="w-5 h-5" />} title="No invoices yet"
         body="Send a photo or PDF of a distributor invoice, forward the invoice email, or let Qilbo read them from Gmail. Each one updates your costs, and you’ll see spend by distributor and every cost change here.">
-        <GetData me={me} kind="invoices" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
+        <GetData me={me} kind="invoices" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} onImport={onImport} />
       </Empty>
     );
 

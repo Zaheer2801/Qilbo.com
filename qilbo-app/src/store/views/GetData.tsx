@@ -23,7 +23,7 @@ function Option({ icon, title, sub, children, tone }: { icon: React.ReactNode; t
   );
 }
 
-export default function GetData({ me, kind, onUpload, onConnections, reload }: { me: Me; kind: Kind; onUpload: () => void; onConnections: () => void; reload: () => void }) {
+export default function GetData({ me, kind, onUpload, onConnections, reload, onImport }: { me: Me; kind: Kind; onUpload: () => void; onConnections: () => void; reload: () => void; onImport?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const a = me.onboarding.answers;
@@ -47,6 +47,7 @@ export default function GetData({ me, kind, onUpload, onConnections, reload }: {
     if (gmail)
       opts.push(
         <Option key="g" tone="good" icon={<Mail className="w-4 h-4" />} title="From your Gmail (connected)" sub={<>Qilbo checks <b>{gmail.account}</b> every hour for {lookFor}.{gmail.last_sync ? ` Last checked ${gmail.last_sync}${gmail.note ? ` · ${gmail.note}` : ""}.` : " First check is running."}</>}>
+          {kind === "sales" && onImport && <Button onClick={onImport}>Bring in past reports</Button>}
           <Button kind="ghost" onClick={check} disabled={busy}>{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Check Gmail now</Button>
           {msg && <span className="text-[12px] text-[#55565C] dark:text-[#A1A1AA]">{msg}</span>}
         </Option>,

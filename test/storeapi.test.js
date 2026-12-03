@@ -43,6 +43,10 @@ globalThis.fetch = async (url, opt = {}) => {
   }
   if (url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?')) {
     const q = new URL(url).searchParams.get('q');
+    if (q.includes('after:')) {
+      assert.match(q, /after:2026\/11\/27 before:2026\/12\/02/, 'range search looks one day past the end');
+      return Response.json({ messages: [{ id: 'm3' }, { id: 'm4' }, { id: 'm5' }] });
+    }
     assert.match(q, /from:\(reports@clover\.com OR orders@rndc\.com\)/, 'senders from onboarding are searched');
     return Response.json({ messages: [{ id: 'm1' }, { id: 'm2' }] });
   }
@@ -52,6 +56,13 @@ globalThis.fetch = async (url, opt = {}) => {
     return Response.json({ id: 'm1', internalDate: String(Date.parse('2026-11-30T15:00:00Z')), payload: { headers: [{ name: 'From', value: 'RNDC <orders@rndc.com>' }, { name: 'Subject', value: 'Invoice 5501' }],
       parts: [{ filename: '', mimeType: 'text/plain', body: {} }, { filename: 'INV5501.pdf', mimeType: 'application/pdf', body: { attachmentId: 'a1', size: 22 } }] } });
   }
+  if (url.endsWith('/messages/m3?format=full') || url.endsWith('/messages/m4?format=full') || url.endsWith('/messages/m5?format=full')) {
+    const id = url.match(/messages\/(m\d)\?/)[1];
+    const subj = { m3: 'Daily Sales Report Nov 29, 2026 for Casper (1)', m4: 'Daily Sales Report Oct 01, 2026 for Casper (1)', m5: 'Lunch?' }[id];
+    return Response.json({ id, internalDate: String(Date.parse('2026-11-30T12:00:00Z')), payload: { headers: [{ name: 'From', value: id === 'm5' ? 'friend@x.com' : 'Clover <reports@clover.com>' }, { name: 'Subject', value: subj }],
+      parts: [{ filename: 'sales.csv', mimeType: 'text/csv', body: { attachmentId: 'a' + id, size: 40 } }] } });
+  }
+  if (/\/messages\/m[345]\/attachments\//.test(url)) return Response.json({ data: Buffer.from('Name,Items Sold,Net Sales\nY,2,4\n').toString('base64url') });
   if (url.endsWith('/messages/m2?format=full')) {
     return Response.json({ id: 'm2', internalDate: String(Date.parse('2026-12-01T10:00:00Z')), payload: { headers: [{ name: 'From', value: 'Clover <reports@clover.com>' }, { name: 'Subject', value: 'Your daily report' }],
       parts: [{ filename: 'report.csv', mimeType: 'text/csv', body: { attachmentId: 'a2', size: 40 } }] } });
@@ -181,11 +192,11 @@ assert.notEqual(conn.secret, 'RT-secret', 'refresh token encrypted');
 assert.equal(await unseal(env, conn.secret), 'RT-secret');
 assert.notEqual(await seal(env, 'x'), await seal(env, 'x'), 'random IV');
 
-// connecting runs a first sync right away: the invoice PDF and the sales CSV are filed once each
+// sync: the invoice PDF and the sales CSV are filed once each
 res = await call('/api/store/gmail/sync', { method: 'POST' });
 let sy = await res.json();
 assert.equal(sy.ok, true);
-assert.equal(sy.saved, 0, 'the first sync after connecting already pulled them');
+assert.equal(sy.saved, 2);
 const files = raw.prepare('SELECT kind, source, source_ref, report_date, file_name FROM store_files WHERE store_id=? ORDER BY id').all(store.id);
 assert.deepEqual(files.map((f) => [f.kind, f.source]), [['invoice', 'gmail'], ['sales', 'gmail']]);
 assert.equal(files[1].report_date, '2026-12-01');
@@ -202,6 +213,32 @@ assert.doesNotMatch(gmailQuery({}, 3), /from:/);
 me = await (await call('/api/store/me')).json();
 assert.equal(me.channels.gmail.account, 'sam.casper@gmail.com');
 assert.equal(me.files.counts.invoice, 1);
+
+// Bringing in past sales reports for the dates the owner picks
+{
+  const { subjectDate } = await import('../src/gmail.js');
+  assert.equal(subjectDate('Daily Sales Report Oct 19, 2026 for Discount Liquor (87287)'), '2026-10-19');
+  assert.equal(subjectDate('Daily Sales Report July 01, 2026 for X'), '2026-07-01');
+  assert.equal(subjectDate('Z report 11/02/2026'), '2026-11-02');
+  assert.equal(subjectDate('hello'), null);
+  let r = await call('/api/store/gmail/import/scan', { method: 'POST', body: { from: '2026-11-28', to: '2026-11-30' } });
+  const scan = await r.json();
+  assert.deepEqual(scan.ids, ['m3', 'm4', 'm5']);
+  r = await call('/api/store/gmail/import/batch', { method: 'POST', body: { from: '2026-11-28', to: '2026-11-30', ids: scan.ids } });
+  const bt = await r.json();
+  const by = Object.fromEntries(bt.results.map((x) => [x.id, x]));
+  assert.equal(by.m3.date, '2026-11-29', 'date from the subject, not the email');
+  assert.equal(by.m3.files[0].saved, true);
+  assert.equal(by.m4.skipped, 'outside the dates');
+  assert.equal(by.m5.skipped, 'not a sales report');
+  const f = raw.prepare("SELECT kind, report_date FROM store_files WHERE store_id=? AND source_ref LIKE 'gmail:m3:%'").get(store.id);
+  assert.deepEqual([f.kind, f.report_date], ['sales', '2026-11-29']);
+  r = await call('/api/store/gmail/import/batch', { method: 'POST', body: { from: '2026-11-28', to: '2026-11-30', ids: ['m3'] } });
+  assert.equal((await r.json()).results[0].files[0].status, 'already');
+  r = await call('/api/store/gmail/import/scan', { method: 'POST', body: { from: '2026-12-05', to: '2026-11-01' } });
+  assert.equal(r.status, 400);
+  console.log('gmail import by dates ok');
+}
 
 // logout / login
 await call('/api/store/logout', { method: 'POST' });
@@ -230,3 +267,4 @@ console.log('storeapi.test.js: all passed');
   assert.doesNotMatch(q, /owner@gmail\.com/);
   console.log('gmail query: own inbox left out, NRS sender in');
 }
+

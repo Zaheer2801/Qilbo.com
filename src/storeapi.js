@@ -3,7 +3,7 @@
 import { ensureToken, storeEmail, setupUrl, saveStoreFile, onboarding as fileProgress, recentFiles } from './intake.js';
 import { storeCall } from './storedata.js';
 import { processStoreFile, afterFile } from './storeproc.js';
-import { gmailStartUrl, gmailCallback, gmailSync, gmailReady } from './gmail.js';
+import { gmailStartUrl, gmailCallback, gmailSync, gmailReady, gmailSalesScan, gmailSalesBatch } from './gmail.js';
 
 const enc = new TextEncoder();
 const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -133,11 +133,7 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
   // Google sends the owner back here after "Connect Gmail" (no session needed: the state is signed)
   if (p === '/api/store/gmail/callback' && m === 'GET') {
     const r = await gmailCallback(env, url);
-    // Look in the inbox right away (last 45 days), so the dashboard fills in without waiting for the hourly check.
-    if (r.ok && r.store_id) {
-      const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(r.store_id).first();
-      if (st) ctx?.waitUntil?.(gmailSync(env, st, { send, days: 45, max: 40 }).catch((e) => console.error('first gmail sync', e)));
-    }
+    // The owner is asked next which dates of past sales reports to bring in (see /api/store/gmail/import/*).
     return Response.redirect(`${url.origin}/start/${r.back || 'app'}?gmail=${r.ok ? 'connected' : 'error'}${r.ok ? '' : '&why=' + encodeURIComponent(r.error || '')}`, 302);
   }
 
@@ -296,6 +292,22 @@ export async function handleStoreApi(req, env, url, ctx, { send } = {}) {
     const b = await body();
     const days = Math.min(90, Math.max(1, Number(b.days) || 14));
     return json(await gmailSync(env, st, { send, days, max: days > 14 ? 40 : 25 }));
+  }
+  // Bring in past sales reports from Gmail for the dates the owner picks: find the emails, then read them in small batches.
+  if (p.startsWith('/api/store/gmail/import/') && m === 'POST') {
+    const st = await db.prepare('SELECT * FROM stores WHERE id=?').bind(u.store_id).first();
+    const b = await body();
+    const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
+    const from = ymd(b.from), to = ymd(b.to);
+    if (!from || !to || from > to) return json({ ok: false, error: 'Pick a start and end date' }, 400);
+    if (p === '/api/store/gmail/import/scan') {
+      const r = await gmailSalesScan(env, st, { from, to });
+      return json(r, r.ok ? 200 : 400);
+    }
+    if (p === '/api/store/gmail/import/batch') {
+      const r = await gmailSalesBatch(env, st, { ids: Array.isArray(b.ids) ? b.ids : [], from, to });
+      return json(r, r.ok ? 200 : 400);
+    }
   }
   if (p === '/api/store/gmail/disconnect' && m === 'POST') {
     await db.prepare("UPDATE store_connections SET status='disconnected', secret=NULL WHERE store_id=? AND kind='gmail'").bind(u.store_id).run();

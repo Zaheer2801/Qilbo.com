@@ -9,7 +9,7 @@ type Filter = "all" | "under" | "loss" | "no_cost" | "not_selling" | "selling";
 type Sort = "sales" | "margin" | "name";
 const GOAL_LABEL: Record<string, string> = { spirits: "Liquor", beer: "Beer", wine: "Wine", other: "Other" };
 
-export default function Inventory({ onUpload, me, onConnections, reloadMe }: { onUpload: () => void; me: Me; onConnections: () => void; reloadMe: () => void }) {
+export default function Inventory({ onUpload, me, onConnections, reloadMe, onImport }: { onUpload: () => void; me: Me; onConnections: () => void; reloadMe: () => void; onImport?: () => void }) {
   const { data, error, loading, reload } = useLoad<InventoryView>(() => storeApi.inventory());
   const [filter, setFilter] = useState<Filter>("all");
   const [cat, setCat] = useState("");
@@ -34,7 +34,7 @@ export default function Inventory({ onUpload, me, onConnections, reloadMe }: { o
     return (
       <Empty icon={<Package className="w-5 h-5" />} title="No items yet"
         body="Export your item list from your POS (CSV or Excel, with cost and price if you have them). Qilbo checks every item against your margin goals and shows what to fix.">
-        <GetData me={me} kind="items" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
+        <GetData me={me} kind="items" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} onImport={onImport} />
       </Empty>
     );
 

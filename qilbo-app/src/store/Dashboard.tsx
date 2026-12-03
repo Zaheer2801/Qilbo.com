@@ -1,6 +1,7 @@
 // A new store's own dashboard. It starts empty on purpose: no numbers until the store's own reports arrive.
 // What it shows right away is the setup: what's done, what's left, and how each kind of data reaches Qilbo.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import GmailImport from "./GmailImport";
 import {
   Home, Upload, Plug, Settings, LogOut, Check, Circle, Mail, Send, Monitor, Truck, Bell, ArrowRight, BarChart3, Package, Receipt, Sparkles,
   FileSpreadsheet, Camera, RefreshCw, ChevronRight, Link2, Download, Printer, Smartphone, HelpCircle,
@@ -23,6 +24,13 @@ const fmtTime = (t?: string) => { const h = Number((t || "08:00").slice(0, 2)); 
 export default function StoreDashboard({ me, reload }: { me: Me; reload: () => Promise<void> }) {
   const a = me.onboarding.answers;
   const [tab, setTab] = useState<Tab>(() => (TABS.includes(location.hash.slice(1) as Tab) ? (location.hash.slice(1) as Tab) : "home"));
+  // Right after Gmail connects, ask which dates of past sales reports to bring in.
+  const [importing, setImporting] = useState(false);
+  const [salesRange, setSalesRange] = useState<{ from: string; to: string } | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get("gmail") === "connected") { setImporting(true); history.replaceState(null, "", location.pathname + location.hash); }
+  }, []);
   const open = (t: Tab) => { setTab(t); history.replaceState(null, "", t === "home" ? location.pathname : `#${t}`); window.scrollTo({ top: 0 }); };
   const target = (a.goals?.spirits ?? 35) / 100;
   const hour = new Date().getHours();
@@ -225,9 +233,9 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
             </>
           )}
 
-          {tab === "sales" && <Sales onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
-          {tab === "invoices" && <Invoices onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
-          {tab === "inventory" && <Inventory onUpload={() => open("uploads")} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
+          {tab === "sales" && <Sales key={salesRange ? salesRange.from + salesRange.to : "sales"} range={salesRange} onImport={() => setImporting(true)} onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
+          {tab === "invoices" && <Invoices onImport={() => setImporting(true)} onUpload={() => open("uploads")} target={target} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
+          {tab === "inventory" && <Inventory onImport={() => setImporting(true)} onUpload={() => open("uploads")} me={me} onConnections={() => open("connections")} reloadMe={reload} />}
           {tab === "brain" && <Brain ready={salesDays >= 7 && hasItems} />}
           {tab === "uploads" && <UploadCard me={me} reload={reload} big />}
 
@@ -267,6 +275,9 @@ export default function StoreDashboard({ me, reload }: { me: Me; reload: () => P
         </main>
       </div>
 
+      {importing && me.channels.gmail?.status === "connected" && (
+        <GmailImport me={me} onClose={() => { setImporting(false); reload(); }} onDone={(r) => { setImporting(false); setSalesRange(r); open("sales"); reload(); }} />
+      )}
       {/* mobile tabs */}
       <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#141519]/95 backdrop-blur border-t border-[#EAEAEC] dark:border-white/[0.06] flex overflow-x-auto no-scrollbar py-1.5 px-1">
         {NAV.map((n) => {

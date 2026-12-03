@@ -6,21 +6,28 @@ import GetData from "./GetData";
 import { useLoad, Panel, Stat, LineChart, Bars, MarginPill, Loading, ErrorBox, Empty, usd, usd0, pct, num, day } from "./common";
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
-type Span = "7" | "30" | "90";
+type Span = "7" | "30" | "90" | "365" | "custom";
 
-export default function Sales({ onUpload, target = 0.35, me, onConnections, reloadMe }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void }) {
-  const [span, setSpan] = useState<Span>("30");
+export default function Sales({ onUpload, target = 0.35, me, onConnections, reloadMe, onImport, range: initial }: { onUpload: () => void; target?: number; me: Me; onConnections: () => void; reloadMe: () => void; onImport?: () => void; range?: { from: string; to: string } | null }) {
+  const [span, setSpan] = useState<Span>(initial ? "custom" : "30");
+  const [range, setRange] = useState<{ from: string; to: string } | null>(initial || null);
+  const [draft, setDraft] = useState<{ from: string; to: string }>(initial || { from: "", to: "" });
   const latest = useRef<string | null>(null);
   const { data, error, loading, reload } = useLoad<SalesView>(async () => {
+    if (span === "custom" && range) return storeApi.sales(range.from, range.to);
     if (!latest.current) {
       const first = await storeApi.sales();
       if (first.end) latest.current = first.end;
-      if (span === "30" || !first.end) return first;
+      if (span === "30" || span === "custom" || !first.end) return first;
     }
     const e = latest.current as string;
+    if (span === "custom") return storeApi.sales();
     return storeApi.sales(addDays(e, -(Number(span) - 1)), e);
-  }, [span]);
-  const pick = (s: Span) => setSpan(s);
+  }, [span, range?.from, range?.to]);
+  const pick = (s: Span) => {
+    if (s === "custom" && data && !data.empty) setDraft({ from: data.start, to: data.end });
+    setSpan(s);
+  };
 
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox msg={error} retry={reload} />;
@@ -28,7 +35,7 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
     return (
       <Empty icon={<BarChart3 className="w-5 h-5" />} title="No sales yet"
         body="Send your daily sales report from your POS (item sales by day). Each day you send fills in this page: totals, best sellers, margin and how each weekday does.">
-        <GetData me={me} kind="sales" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} />
+        <GetData me={me} kind="sales" onUpload={onUpload} onConnections={onConnections} reload={reloadMe} onImport={onImport} />
       </Empty>
     );
 
@@ -44,7 +51,20 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
           <h2 className="text-[20px] font-semibold tracking-tight">Sales</h2>
           <p className="text-[13px] text-[#8A8B91]">{day(data.start, { month: "short", day: "numeric" })} – {day(data.end, { month: "short", day: "numeric", year: "numeric" })} · {t.days} day{t.days === 1 ? "" : "s"} with reports{data.tax_included ? "" : " · before tax"}</p>
         </div>
-        <Segmented value={span} onChange={pick} options={[{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }]} />
+        <div className="flex flex-wrap items-center gap-2">
+          {onImport && me.channels.gmail?.status === "connected" && (
+            <button onClick={onImport} className="h-8 px-3 rounded-lg border border-[#E4E4E7] dark:border-white/10 text-[12px] font-medium text-[#55565C] dark:text-[#A1A1AA] hover:bg-[#F6F6F7] dark:hover:bg-white/[0.05]">+ Past reports from Gmail</button>
+          )}
+          <Segmented value={span} onChange={pick} options={[{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }, { value: "365", label: "1 year" }, { value: "custom", label: "Custom" }]} />
+          {span === "custom" && (
+            <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); if (draft.from && draft.to && draft.from <= draft.to) setRange({ ...draft }); }}>
+              <input type="date" value={draft.from} max={draft.to || undefined} onChange={(e) => setDraft({ ...draft, from: e.target.value })} className="h-8 px-2 rounded-lg border border-[#E4E4E7] dark:border-white/10 bg-white dark:bg-[#141519] text-[12px]" />
+              <span className="text-[12px] text-[#9A9BA1]">to</span>
+              <input type="date" value={draft.to} min={draft.from || undefined} onChange={(e) => setDraft({ ...draft, to: e.target.value })} className="h-8 px-2 rounded-lg border border-[#E4E4E7] dark:border-white/10 bg-white dark:bg-[#141519] text-[12px]" />
+              <button type="submit" className="h-8 px-3 rounded-lg bg-ink text-white text-[12px] font-medium">Show</button>
+            </form>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
