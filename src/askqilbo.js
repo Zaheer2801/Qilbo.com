@@ -133,6 +133,7 @@ export async function askQilbo(req, env) {
     return out({ ok: true, answer: text.slice(0, 1200) });
   } catch (e) {
     console.log('[ask] ' + (e && e.message));
-    return out({ ok: false, error: 'I couldn’t answer that just now. Try again, or book a demo.' }, 502);
+    const code = String((e && e.message) || '').match(/^(Gemini \d+|empty answer \(\w+\))/);
+    return out({ ok: false, error: 'I couldn’t answer that just now. Try again, or book a demo.', code: code ? code[1] : 'error' }, 502);
   }
 }
