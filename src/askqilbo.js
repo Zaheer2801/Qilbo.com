@@ -126,7 +126,10 @@ export async function askQilbo(req, env) {
     let res, cfg;
     for (cfg of [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, { thinkingBudget: 0 }, null]) { res = await call(cfg); if (res.status !== 400) break; }
     for (const wait of [1200, 2500]) { if (res.status !== 429 && res.status < 500) break; await new Promise((r) => setTimeout(r, wait)); res = await call(cfg); }
-    if (res.status === 429) return out({ ok: false, error: 'Lots of people are asking right now. Try again in a few seconds.', code: 'busy' }, 503);
+    if (res.status === 429) {
+      const why = ((await res.text()).match(/quotaId"?\s*:\s*"([A-Za-z]+)/) || [])[1] || '';
+      return out({ ok: false, error: 'Lots of people are asking right now. Try again in a few seconds.', code: 'busy ' + why }, 503);
+    }
     if (!res.ok) throw new Error('Gemini ' + res.status + ' ' + (await res.text()).slice(0, 200));
     const data = await res.json();
     const cand = data.candidates?.[0] || {};
