@@ -54,3 +54,17 @@ r = await askQilbo(req({ messages: [{ role: 'user', text: 'hi' }] }, '7.7.7.7'),
 assert.equal(r.status, 502); assert.doesNotMatch((await r.json()).error, /Gemini|500/);
 
 console.log('askqilbo: all checks passed');
+
+// a cut-off answer is trimmed to its last full sentence; a model that rejects thinkingLevel is retried without it
+{
+  const env3 = { DB: fakeD1(), GEMINI_API_KEY: 'k', GEMINI_MODEL: 'm' };
+  const bodies = [];
+  globalThis.fetch = async (u, init) => { const b = JSON.parse(init.body); bodies.push(b);
+    if (b.generationConfig.thinkingConfig) return new Response('bad field', { status: 400 });
+    return new Response(JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'Yes, it reads NRS reports. Most registers export CSV, which' }] } }] })); };
+  const r3 = await askQilbo(req({ messages: [{ role: 'user', text: 'POS?' }] }, '5.5.5.5'), env3);
+  const j3 = await r3.json();
+  assert.equal(j3.answer, 'Yes, it reads NRS reports.');
+  assert.equal(bodies.length, 2); assert.ok(!bodies[1].generationConfig.thinkingConfig);
+  console.log('askqilbo: retry and trim checks passed');
+}

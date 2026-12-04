@@ -111,19 +111,25 @@ export async function askQilbo(req, env) {
     return out({ ok: false, error: 'That’s a lot of questions for today! Book a demo and we’ll answer the rest in person.' }, 429);
   }
   try {
-    const res = await fetch(`${env.GEMINI_BASE || 'https://generativelanguage.googleapis.com/v1beta/models/'}${env.GEMINI_MODEL}:generateContent`, {
+    const call = (thinking) => fetch(`${env.GEMINI_BASE || 'https://generativelanguage.googleapis.com/v1beta/models/'}${env.GEMINI_MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents,
-        generationConfig: { temperature: 0.3, maxOutputTokens: 400 },
+        // The model thinks before answering and that counts against the token limit, so leave room and keep thinking short.
+        generationConfig: { temperature: 0.3, maxOutputTokens: 2048, ...(thinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) },
       }),
     });
-    if (!res.ok) throw new Error('Gemini ' + res.status);
+    let res = await call(true);
+    if (res.status === 400) res = await call(false); // a model that doesn't take thinkingLevel
+    if (res.status === 429 || res.status >= 500) { await new Promise((r) => setTimeout(r, 600)); res = await call(false); }
+    if (!res.ok) throw new Error('Gemini ' + res.status + ' ' + (await res.text()).slice(0, 200));
     const data = await res.json();
-    const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-    if (!text) throw new Error('empty answer');
+    const cand = data.candidates?.[0] || {};
+    let text = (cand.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
+    if (cand.finishReason === 'MAX_TOKENS') text = text.replace(/[^.!?]*$/, '').trim(); // never show half a sentence
+    if (!text) throw new Error('empty answer (' + (cand.finishReason || 'no reason') + ')');
     return out({ ok: true, answer: text.slice(0, 1200) });
   } catch (e) {
     console.log('[ask] ' + (e && e.message));
