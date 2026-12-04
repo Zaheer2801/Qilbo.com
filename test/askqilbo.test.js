@@ -72,6 +72,6 @@ console.log('askqilbo: all checks passed');
   const r3 = await askQilbo(req({ messages: [{ role: 'user', text: 'POS?' }] }, '5.5.5.5'), env3);
   const j3 = await r3.json();
   assert.equal(j3.answer, 'Yes, it reads NRS reports.');
-  assert.equal(bodies.length, 2); assert.ok(!bodies[1].generationConfig.thinkingConfig);
+  assert.equal(bodies.length, 4); assert.ok(!bodies[3].generationConfig.thinkingConfig);
   console.log('askqilbo: retry and trim checks passed');
 }

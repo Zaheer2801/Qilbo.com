@@ -111,6 +111,7 @@ export async function askQilbo(req, env) {
     return out({ ok: false, error: 'That’s a lot of questions for today! Book a demo and we’ll answer the rest in person.' }, 429);
   }
   try {
+    const tries = [], t0 = Date.now();
     const call = (thinking) => fetch(`${env.GEMINI_BASE || 'https://generativelanguage.googleapis.com/v1beta/models/'}${env.GEMINI_MODEL}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
@@ -118,12 +119,13 @@ export async function askQilbo(req, env) {
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents,
         // The model thinks before answering and that counts against the token limit, so leave room and keep thinking short.
-        generationConfig: { temperature: 0.3, maxOutputTokens: 2048, ...(thinking ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) },
+        generationConfig: { temperature: 0.3, maxOutputTokens: 2048, ...(thinking ? { thinkingConfig: thinking } : {}) },
       }),
-    });
-    let res = await call(true);
-    if (res.status === 400) res = await call(false); // a model that doesn't take thinkingLevel
-    for (const wait of [1200, 2500]) { if (res.status !== 429 && res.status < 500) break; await new Promise((r) => setTimeout(r, wait)); res = await call(false); }
+    }).then((r) => { tries.push(r.status + '@' + (Date.now() - t0)); return r; });
+    // Short answers from fixed facts don't need deep thinking: ask for the least the model allows.
+    let res, cfg;
+    for (cfg of [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, { thinkingBudget: 0 }, null]) { res = await call(cfg); if (res.status !== 400) break; }
+    for (const wait of [1200, 2500]) { if (res.status !== 429 && res.status < 500) break; await new Promise((r) => setTimeout(r, wait)); res = await call(cfg); }
     if (res.status === 429) return out({ ok: false, error: 'Lots of people are asking right now. Try again in a few seconds.', code: 'busy' }, 503);
     if (!res.ok) throw new Error('Gemini ' + res.status + ' ' + (await res.text()).slice(0, 200));
     const data = await res.json();
@@ -131,7 +133,7 @@ export async function askQilbo(req, env) {
     let text = (cand.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
     if (cand.finishReason === 'MAX_TOKENS') text = text.replace(/[^.!?]*$/, '').trim(); // never show half a sentence
     if (!text) throw new Error('empty answer (' + (cand.finishReason || 'no reason') + ')');
-    return out({ ok: true, answer: text.slice(0, 1200) });
+    return out({ ok: true, answer: text.slice(0, 1200), t: tries.join(' ') });
   } catch (e) {
     console.log('[ask] ' + (e && e.message));
     const code = String((e && e.message) || '').match(/^(Gemini \d+|empty answer \(\w+\))/);
