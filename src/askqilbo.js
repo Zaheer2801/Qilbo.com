@@ -123,7 +123,8 @@ export async function askQilbo(req, env) {
     });
     let res = await call(true);
     if (res.status === 400) res = await call(false); // a model that doesn't take thinkingLevel
-    if (res.status === 429 || res.status >= 500) { await new Promise((r) => setTimeout(r, 600)); res = await call(false); }
+    for (const wait of [1200, 2500]) { if (res.status !== 429 && res.status < 500) break; await new Promise((r) => setTimeout(r, wait)); res = await call(false); }
+    if (res.status === 429) return out({ ok: false, error: 'Lots of people are asking right now. Try again in a few seconds.', code: 'busy' }, 503);
     if (!res.ok) throw new Error('Gemini ' + res.status + ' ' + (await res.text()).slice(0, 200));
     const data = await res.json();
     const cand = data.candidates?.[0] || {};

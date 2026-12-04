@@ -53,6 +53,13 @@ globalThis.fetch = async () => new Response('boom', { status: 500 });
 r = await askQilbo(req({ messages: [{ role: 'user', text: 'hi' }] }, '7.7.7.7'), env2);
 assert.equal(r.status, 502); assert.doesNotMatch((await r.json()).error, /Gemini|500/);
 
+// Gemini busy (429) twice in a row: a friendly 'try again' and no 502
+{
+  const env4 = { DB: fakeD1(), GEMINI_API_KEY: 'k', GEMINI_MODEL: 'm' };
+  globalThis.fetch = async () => new Response('slow down', { status: 429 });
+  const r4 = await askQilbo(req({ messages: [{ role: 'user', text: 'hi' }] }, '6.6.6.6'), env4);
+  assert.equal(r4.status, 503); assert.match((await r4.json()).error, /few seconds/);
+}
 console.log('askqilbo: all checks passed');
 
 // a cut-off answer is trimmed to its last full sentence; a model that rejects thinkingLevel is retried without it
