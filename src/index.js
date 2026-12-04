@@ -5,6 +5,7 @@ import { storeByToken, storeByCode, saveStoreFile, onboarding, recentFiles, inta
 import { botUsername, sendPriceAlerts } from './telegram.js';
 import { processStoreFile, afterFile, morningStoreBriefs } from './storeproc.js';
 import { handleStoreApi } from './storeapi.js';
+import { askQilbo } from './askqilbo.js';
 import { gmailSyncAll } from './gmail.js';
 export { StoreData } from './storedata.js';
 import {
@@ -90,6 +91,9 @@ export default {
         }
         return json(r.ok ? { ok: true, code: r.code } : r, r.ok ? 200 : 400);
       }
+
+      // 0a. Ask Qilbo: the public Q&A bot on the homepage
+      if (p === '/api/public/ask') return await askQilbo(req, env);
 
       // 0b. A pilot store's private setup page: upload files, connect Telegram, see progress
       const sp = p.match(/^\/s\/([\w-]{16,64})(?:\/(upload|status|done))?\/?$/);
