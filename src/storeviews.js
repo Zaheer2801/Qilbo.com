@@ -12,6 +12,10 @@ async function taxOf(db) {
 }
 
 // Which margin goal an item falls under (the owner set these in onboarding).
+// Open-key rings are named after the register department ("CIGARS & CIGARILLOS", "LOTTERY+ SCRATCH OFF").
+const DEPT_NAMES = /^(liquor|beer|wine|lottery.*|cigar.*|cigarettes?|vape.*|papers.*|soda.*|water|energy drinks?|juice.*|chips.*|candy.*|ice cream.*|dairy.*|deli.*|general food|grocery.*|household|cleaning.*|pet food|vitamins.*|donuts.*|t ?shirt|fruit.*|meat.*|misc\.?|tobacco)$/i;
+export function deptFromName(name) { const n = String(name || '').trim(); return DEPT_NAMES.test(n) ? n : null; }
+
 export function goalKey(category, department) {
   const c = `${category || ''} ${department || ''}`;
   if (/beer|malt|seltzer|cider|rtd/i.test(c)) return 'beer';
@@ -105,7 +109,7 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
       const amt = lotto ? t.amount : t.amount / (1 + tax), avg = t.qty ? amt / t.qty : null;
       const est = !lotto && tob > 0 && t.category === 'Tobacco' && !(t.cost > 0);
       const profit = lotto ? amt * rate : t.cost > 0 ? amt - t.qty * t.cost : est ? amt * tob : null;
-      return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
+      return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, department: t.department || deptFromName(t.name), qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
         profit: profit == null ? null : r2(profit), margin: profit == null || !amt ? null : +(profit / amt).toFixed(3), commission: lotto, estimated: est };
     });
 

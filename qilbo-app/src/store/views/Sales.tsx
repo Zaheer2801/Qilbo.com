@@ -3,6 +3,7 @@ import { BarChart3, DollarSign, Percent, ShoppingBag, Info } from "lucide-react"
 import { storeApi, type Me, type SalesView } from "../api";
 import { Segmented, cx } from "../ui";
 import GetData from "./GetData";
+import DeptBadge from "./DeptBadge";
 import { useLoad, Panel, Stat, LineChart, Bars, MarginPill, Loading, ErrorBox, Empty, usd, usd0, pct, num, day } from "./common";
 
 const addDays = (d: string, n: number) => { const t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
@@ -111,6 +112,7 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
                     <td className="px-3 sm:px-5 py-2.5">
                       <div className="flex items-center gap-3 min-w-0">
                         <span className="hidden sm:inline w-5 shrink-0 text-[12px] text-[#B4B5BA] tabular-nums">{i + 1}</span>
+                        <DeptBadge department={r.department} category={r.category} />
                         <span className="min-w-0"><span className="block truncate max-w-[160px] sm:max-w-[280px]">{r.name}{r.size ? <span className="text-[#9A9BA1]"> · {r.size}</span> : null}</span><span className="sm:hidden block text-[12px] text-[#9A9BA1]">{num(r.qty)} sold · {r.profit != null ? `${usd0(r.profit)} profit` : "needs cost"}</span></span>
                       </div>
                     </td>

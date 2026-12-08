@@ -60,6 +60,8 @@ CREATE INDEX IF NOT EXISTS idx_pol_product ON purchase_order_lines(product_id);
 CREATE INDEX IF NOT EXISTS idx_codes_product ON product_codes(product_id);
 `;
 
+const VIEWS_V = '2';
+
 export class StoreData {
   constructor(state, env) {
     this.state = state;
@@ -96,12 +98,13 @@ export class StoreData {
   }
 
   // Screens are read often and data changes rarely: keep each screen's answer until the next change.
+  // VIEWS_V goes up when a screen's shape changes, so answers saved by older code aren't served.
   // (Every row read counts against the Durable Objects quota.)
   async handle(action, b) {
     const db = this.db;
     if (action.startsWith('view_')) {
       const { store: _s, ...rest } = b;
-      const key = action + ':' + JSON.stringify(rest);
+      const key = VIEWS_V + ':' + action + ':' + JSON.stringify(rest);
       const ver = (await getSetting(db, 'data_version')) || '0';
       const hit = await db.prepare('SELECT json FROM view_cache WHERE key=? AND version=?').bind(key, ver).first();
       if (hit) return JSON.parse(hit.json);

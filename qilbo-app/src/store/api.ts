@@ -71,7 +71,7 @@ export type SalesView = {
   daily: { d: string; amount: number; has: boolean }[]; weekdays: { name: string; avg: number | null }[];
   categories: { name: string; qty: number; amount: number; margin: number | null; target: number; profit: number | null; commission: boolean }[];
   departments: { name: string; qty: number; amount: number }[];
-  top: { name: string; size: string | null; category: string | null; qty: number; amount: number; avg_price: number | null; margin: number | null; target: number; profit: number | null; commission: boolean; estimated?: boolean }[];
+  top: { name: string; size: string | null; category: string | null; department?: string | null; qty: number; amount: number; avg_price: number | null; margin: number | null; target: number; profit: number | null; commission: boolean; estimated?: boolean }[];
   lottery_rate: number; tobacco_rate: number;
 };
 export type InvoiceRow = { id: number; distributor: string | null; invoice_no: string | null; invoice_date: string | null; total: number; source: string | null; status: string; created_at: string; lines: number; matched: number };
