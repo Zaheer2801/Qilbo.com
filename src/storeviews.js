@@ -109,7 +109,7 @@ export async function salesView(db, { start, end, goals = {} } = {}) {
       const amt = lotto ? t.amount : t.amount / (1 + tax), avg = t.qty ? amt / t.qty : null;
       const est = !lotto && tob > 0 && t.category === 'Tobacco' && !(t.cost > 0);
       const profit = lotto ? amt * rate : t.cost > 0 ? amt - t.qty * t.cost : est ? amt * tob : null;
-      return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, department: t.department || deptFromName(t.name), qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
+      return { target: lotto ? rate : g[goalKey(t.category, t.department)] / 100, name: t.name, size: t.size, category: t.category, department: deptFromName(t.name) || t.department, qty: t.qty, amount: r2(amt), avg_price: avg && r2(avg),
         profit: profit == null ? null : r2(profit), margin: profit == null || !amt ? null : +(profit / amt).toFixed(3), commission: lotto, estimated: est };
     });
 

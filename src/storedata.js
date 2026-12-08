@@ -60,7 +60,7 @@ CREATE INDEX IF NOT EXISTS idx_pol_product ON purchase_order_lines(product_id);
 CREATE INDEX IF NOT EXISTS idx_codes_product ON product_codes(product_id);
 `;
 
-const VIEWS_V = '2';
+const VIEWS_V = '3';
 
 export class StoreData {
   constructor(state, env) {

@@ -23,7 +23,7 @@ const DEPTS: [RegExp, Dept][] = [
   [/water/i, { code: "WA", label: "Water", icon: Droplet, color: "#0284C7" }],
   [/energy/i, { code: "EN", label: "Energy drinks", icon: Zap, color: "#4D7C0F" }],
   [/juice|mixer/i, { code: "JU", label: "Juice & mixers", icon: Citrus, color: "#EA580C" }],
-  [/chip|dip|snack/i, { code: "CH", label: "Chips & dips", icon: Popcorn, color: "#CA8A04" }],
+  [/chip|dip/i, { code: "CH", label: "Chips & dips", icon: Popcorn, color: "#CA8A04" }],
   [/candy|gum/i, { code: "CA", label: "Candy & gum", icon: Candy, color: "#DB2777" }],
   [/ice cream|bag ice/i, { code: "IC", label: "Ice cream & ice", icon: IceCreamCone, color: "#0891B2" }],
   [/dairy|cheese/i, { code: "DA", label: "Dairy & cheese", icon: Milk, color: "#2563EB" }],
@@ -36,7 +36,7 @@ const DEPTS: [RegExp, Dept][] = [
   [/clean/i, { code: "CL", label: "Cleaning", icon: SprayCan, color: "#0369A1" }],
   [/household/i, { code: "HO", label: "Household", icon: House, color: "#4338CA" }],
   [/shirt/i, { code: "TS", label: "T-shirts", icon: Shirt, color: "#6D28D9" }],
-  [/food|grocery/i, { code: "GR", label: "Grocery", icon: ShoppingBasket, color: "#65A30D" }],
+  [/food|grocery|snack/i, { code: "GR", label: "Grocery", icon: ShoppingBasket, color: "#65A30D" }],
   [/^misc/i, { code: "MI", label: "Misc", icon: Package, color: "#71717A" }],
 ];
 const OTHER: Dept = { code: "MI", label: "Misc", icon: Package, color: "#71717A" };
