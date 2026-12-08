@@ -121,7 +121,7 @@ export default function Sales({ onUpload, target = 0.35, me, onConnections, relo
                     <td className="px-3 py-2.5 text-right tabular-nums font-medium">{usd0(r.amount)}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums hidden sm:table-cell">{r.profit != null ? <>{usd0(r.profit)}{r.estimated && <span title={`Estimated at your usual tobacco margin (${pct(data.tobacco_rate, 0)})`} className="ml-1 text-[11px] text-[#9A9BA1]">est.</span>}</> : <span className="text-[12px] text-[#B4B5BA]">needs cost</span>}</td>
                     <td className="px-3 sm:px-5 py-2.5 text-right">
-                      {r.commission ? <span title="Lottery commission" className="inline-flex h-6 px-2 items-center rounded-full text-[12px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#55565C] dark:text-[#A1A1AA] tabular-nums">{pct(r.margin, 0)} comm.</span>
+                      {r.commission ? <span title="Lottery commission" className="inline-flex whitespace-nowrap h-6 px-2 items-center rounded-full text-[12px] font-medium bg-[#F4F4F5] dark:bg-white/[0.06] text-[#55565C] dark:text-[#A1A1AA] tabular-nums">{pct(r.margin, 0)} comm.</span>
                         : r.margin != null ? <MarginPill m={r.margin} target={r.target ?? target} /> : <span className="text-[12px] text-[#B4B5BA]">—</span>}
                     </td>
                   </tr>

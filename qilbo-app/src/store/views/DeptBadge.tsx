@@ -15,7 +15,8 @@ const DEPTS: [RegExp, Dept][] = [
   [/wine/i, { code: "WI", label: "Wine", icon: Wine, color: "#9D174D" }],
   [/lotter|scratch/i, { code: "LO", label: "Lottery", icon: Ticket, color: "#15803D" }],
   [/cigarette/i, { code: "CI", label: "Cigarettes", icon: Cigarette, color: "#57534E" }],
-  [/cigar|tobacco/i, { code: "CG", label: "Cigars & cigarillos", icon: Flame, color: "#9A3412" }],
+  [/cigar/i, { code: "CG", label: "Cigars & cigarillos", icon: Flame, color: "#9A3412" }],
+  [/tobacco/i, { code: "TO", label: "Tobacco", icon: Cigarette, color: "#7C2D12" }],
   [/vape/i, { code: "VA", label: "Vape", icon: Wind, color: "#0F766E" }],
   [/paper|wrap/i, { code: "PW", label: "Papers & wraps", icon: Scroll, color: "#78716C" }],
   [/soda|cold drink|drinks/i, { code: "SO", label: "Soda & cold drinks", icon: CupSoda, color: "#DC2626" }],
@@ -36,12 +37,15 @@ const DEPTS: [RegExp, Dept][] = [
   [/household/i, { code: "HO", label: "Household", icon: House, color: "#4338CA" }],
   [/shirt/i, { code: "TS", label: "T-shirts", icon: Shirt, color: "#6D28D9" }],
   [/food|grocery/i, { code: "GR", label: "Grocery", icon: ShoppingBasket, color: "#65A30D" }],
+  [/^misc/i, { code: "MI", label: "Misc", icon: Package, color: "#71717A" }],
 ];
 const OTHER: Dept = { code: "MI", label: "Misc", icon: Package, color: "#71717A" };
 
 export function deptOf(department?: string | null, category?: string | null): Dept | null {
   const d = String(department || "").trim(), c = String(category || "").trim();
   if (!d && !c) return null;
+  // Lottery games are sometimes filed under another register department (e.g. "Cashbacks" under Liquor).
+  if (/^lottery$/i.test(c)) return DEPTS.find(([re]) => re.test("lottery"))![1];
   for (const [re, v] of DEPTS) if (re.test(d)) return v;
   for (const [re, v] of DEPTS) if (re.test(c)) return v;
   return OTHER;
