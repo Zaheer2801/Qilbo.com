@@ -53,7 +53,7 @@ globalThis.fetch = async (url, opt = {}) => {
       return Response.json({ messages: [{ id: 'm3' }, { id: 'm4' }, { id: 'm5' }] });
     }
     assert.match(q, /from:\(reports@clover\.com OR orders@rndc\.com\)/, 'senders from onboarding are searched');
-    return Response.json({ messages: [{ id: 'm1' }, { id: 'm2' }] });
+    return Response.json({ messages: [{ id: 'm1' }, { id: 'm2' }, { id: 'm6' }] });
   }
   if (url.includes('/messages/m1/attachments/')) return Response.json({ data: Buffer.from(pdf).toString('base64url') });
   if (url.includes('/messages/m2/attachments/')) return Response.json({ data: Buffer.from('Name,Items Sold,Net Sales\nX,1,2\n').toString('base64url') });
@@ -68,6 +68,10 @@ globalThis.fetch = async (url, opt = {}) => {
       parts: [{ filename: 'sales.csv', mimeType: 'text/csv', body: { attachmentId: 'a' + id, size: 40 } }] } });
   }
   if (/\/messages\/m[345]\/attachments\//.test(url)) return Response.json({ data: Buffer.from('Name,Items Sold,Net Sales\nY,2,4\n').toString('base64url') });
+  if (url.endsWith('/messages/m6?format=full')) { // the owner's own daily-summary email with charts: not an invoice
+    return Response.json({ id: 'm6', internalDate: String(Date.parse('2026-12-01T11:00:00Z')), payload: { headers: [{ name: 'From', value: 'Sam <sam.casper@gmail.com>' }, { name: 'Subject', value: 'Casper – daily summary 2026-12-01' }],
+      parts: [{ filename: 'chart1.png', mimeType: 'image/png', body: { attachmentId: 'a6', size: 900 } }] } });
+  }
   if (url.endsWith('/messages/m2?format=full')) {
     return Response.json({ id: 'm2', internalDate: String(Date.parse('2026-12-01T10:00:00Z')), payload: { headers: [{ name: 'From', value: 'Clover <reports@clover.com>' }, { name: 'Subject', value: 'Your daily report' }],
       parts: [{ filename: 'report.csv', mimeType: 'text/csv', body: { attachmentId: 'a2', size: 40 } }] } });
@@ -208,7 +212,16 @@ assert.equal(files[1].report_date, '2026-12-01');
 res = await call('/api/store/gmail/sync', { method: 'POST' });
 sy = await res.json();
 assert.equal(sy.saved, 0, 'already pulled');
-assert.equal(raw.prepare('SELECT COUNT(*) n FROM store_files WHERE store_id=?').get(store.id).n, 2);
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM store_files WHERE store_id=?').get(store.id).n, 2, 'the owner\'s own summary email is skipped');
+// a sales report that failed to read (e.g. the store database was busy) is read again on the next check
+raw.prepare("UPDATE store_files SET status='failed', note='Durable Object exceeded its limit' WHERE store_id=? AND kind='sales'").run(store.id);
+res = await call('/api/store/gmail/sync', { method: 'POST' });
+sy = await res.json();
+assert.equal(raw.prepare('SELECT COUNT(*) n FROM store_files WHERE store_id=?').get(store.id).n, 2, 'retried, not filed twice');
+// a failed invoice for a lasting reason is not retried every hour
+raw.prepare("UPDATE store_files SET status='failed', note='not an invoice' WHERE store_id=? AND kind='invoice'").run(store.id);
+res = await call('/api/store/gmail/sync', { method: 'POST' });
+assert.equal(raw.prepare("SELECT status FROM store_files WHERE store_id=? AND kind='invoice'").get(store.id).status, 'failed');
 
 // query: words, attachment types, senders
 assert.match(gmailQuery({}, 3), /^has:attachment newer_than:3d \(filename:pdf/);

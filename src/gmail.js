@@ -156,6 +156,10 @@ async function pullMessage(env, store, g, id, { send = null, onlySales = false, 
   const mailDate = new Date(Number(msg.internalDate || Date.now())).toISOString().slice(0, 10);
   const day = sales ? subjectDate(subject) || mailDate : null;
   const out = { id, subject, date: day, files: [] };
+  // The owner's own emails (his sheet's daily summary with charts, notes to himself) aren't reports or invoices,
+  // unless he forwarded something.
+  const own = String(g.conn?.account || '').toLowerCase();
+  if (own && from.includes(own) && !/^\s*(fwd?|fw)\s*:/i.test(subject) && !sales) return { ...out, skipped: 'your own email' };
   if (onlySales && !sales) return { ...out, skipped: 'not a sales report' };
   if (range && day && (day < range.from || day > range.to)) return { ...out, skipped: 'outside the dates' };
   const all = attachments(msg.payload);
@@ -165,7 +169,18 @@ async function pullMessage(env, store, g, id, { send = null, onlySales = false, 
     if (a.size > 15 * 1024 * 1024 || !/\.(pdf|csv|xlsx|jpe?g|png|txt)$/i.test(a.name)) continue;
     if (sales && hasSheet && /\.(jpe?g|png)$/i.test(a.name)) continue;
     const ref = `gmail:${id}:${a.name}`.slice(0, 250);
-    if (await env.DB.prepare('SELECT 1 FROM store_files WHERE store_id=? AND source_ref=?').bind(store.id, ref).first()) { out.files.push({ file: a.name, status: 'already' }); continue; }
+    const had = await env.DB.prepare("SELECT id, kind, status, note, created_at > datetime('now', '-7 days') recent FROM store_files WHERE store_id=? AND source_ref=?").bind(store.id, ref).first();
+    if (had) {
+      // A file that failed to read (e.g. the store's database was busy that day) gets read again on the next check:
+      // sales reports for a week, invoices only when the failure looks temporary.
+      const retry = env.STORE_DATA && had.recent && (had.status === 'failed' || had.status === 'received') &&
+        (had.kind === 'sales' || (had.kind === 'invoice' && /limit|quota|429|busy|timeout|temporar|exceeded|try again/i.test(had.note || '')));
+      if (!retry) { out.files.push({ file: a.name, status: 'already' }); continue; }
+      const x = await processStoreFile(env, store, had.id).catch(() => null);
+      if (x && send) await afterFile(env, store, x, send).catch(() => {});
+      out.files.push({ file: a.name, kind: had.kind, status: x?.status || had.status, saved: x?.status === 'processed', retried: true });
+      continue;
+    }
     const data = await g.api(`messages/${id}/attachments/${a.id}`);
     if (!data.data) continue;
     const bytes = unb64u(data.data);
