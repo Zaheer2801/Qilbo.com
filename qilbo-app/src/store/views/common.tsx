@@ -116,14 +116,14 @@ export function LineChart({ data, height = 200, money = true }: { data: { d: str
   const h = hover != null ? data[hover] : null;
   const ticks = [0, Math.floor((data.length - 1) / 2), data.length - 1];
   return (
-    <div className="relative">
+    <div className="relative pt-6">
       {h && (
         <div className="absolute top-0 left-0 pointer-events-none">
           <span className="text-[12px] text-[#9A9BA1]">{day(h.d, { weekday: "short", month: "short", day: "numeric" })} · </span>
           <span className="text-[13px] font-semibold tabular-nums">{h.has === false ? "no report" : money ? usd(h.amount) : num(h.amount)}</span>
         </div>
       )}
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full block mt-6" style={{ height }} onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full block" style={{ height }} onMouseLeave={() => setHover(null)}>
         {[0.25, 0.5, 0.75].map((g) => (
           <line key={g} x1={0} x2={W} y1={H * g} y2={H * g} stroke="currentColor" className="text-[#EFEFF1] dark:text-white/[0.06]" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
         ))}
