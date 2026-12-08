@@ -5,7 +5,7 @@ import fs from 'fs';
 import assert from 'assert';
 import worker from '../src/index.js';
 import { cleanSection, needsEmail, summaryText } from '../src/storeapi.js';
-import { gmailQuery, seal, unseal } from '../src/gmail.js';
+import { gmailQuery, seal, unseal, isSalesMail } from '../src/gmail.js';
 import { channelsOf, toEmailHtml } from '../src/mailer.js';
 
 const raw = new DatabaseSync(':memory:');
@@ -266,6 +266,10 @@ assert.equal(me.files.counts.invoice, 1);
   assert.deepEqual((await r.json()).ids, ['m3']);
   const saved = JSON.parse(raw.prepare('SELECT onboarding FROM stores WHERE id=?').get(store.id).onboarding);
   assert.deepEqual(saved.sales.match, { from: 'reports@clover.com', subject: 'Daily Sales Report' });
+  // a saved rule with the store number matches the real subject (brackets and all), and not the other store's
+  const two = { sales: { match: { from: 'no-reply@nrsplus.com', subject: 'Discount Liquor 87287' } } };
+  assert.equal(isSalesMail(two, 'no-reply@nrsplus.com', 'Daily Sales Report Dec 02, 2026 for Discount Liquor (87287)'), true);
+  assert.equal(isSalesMail(two, 'no-reply@nrsplus.com', 'Daily Sales Report Dec 02, 2026 for Discount Liquor (83954)'), false);
   console.log('gmail import by dates ok');
 }
 

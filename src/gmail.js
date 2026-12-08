@@ -141,9 +141,11 @@ async function gmailFor(env, store) {
 }
 
 // The owner's own rule wins: "from X" and/or "subject has Y". Without one, the POS sender or usual report words.
-const isSalesMail = (answers, from, subject) => {
+export const isSalesMail = (answers, from, subject) => {
   const m = answers.sales?.match;
-  if (m && (m.from || m.subject)) return (!m.from || from.includes(m.from.toLowerCase())) && (!m.subject || subject.toLowerCase().includes(m.subject.toLowerCase()));
+  // the saved subject has its quotes and brackets taken out ("Discount Liquor 87287"): compare the same way
+  const plain = (x) => String(x || '').toLowerCase().replace(/["()]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (m && (m.from || m.subject)) return (!m.from || from.includes(m.from.toLowerCase())) && (!m.subject || plain(subject).includes(plain(m.subject)));
   return salesSenders(answers).some((e) => from.includes(e.toLowerCase())) || /sales report|daily sales|item sales|z.?report/i.test(subject);
 };
 
