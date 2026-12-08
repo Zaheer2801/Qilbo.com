@@ -201,11 +201,13 @@ async function sizeLadder(db, ctx) {
 
 // Rang up under the shelf price on 2 or more sales this week: a discount, a wrong key or an old price in the register.
 async function rangUnderPrice(db, ctx) {
+  // The week ends at the latest sales report (reports arrive a day or more after the sale), never after today.
+  const last = (await db.prepare('SELECT MAX(sale_date) d FROM sales WHERE sale_date <= ?').bind(ctx.today).first())?.d || ctx.today;
   const rows = (await db.prepare(`SELECT p.id, p.name, p.clean_name, p.size, p.price, SUM(s.qty) q, SUM(s.amount) a
       FROM sales s JOIN products p ON p.id = s.product_id
       WHERE s.sale_date >= ? AND s.amount > 0.01 AND p.price > 0 AND p.price_source <> 'estimated'
         AND COALESCE(p.category,'') <> 'Lottery'
-      GROUP BY p.id HAVING q >= 2`).bind(addDays(ctx.today, -7)).all()).results;
+      GROUP BY p.id HAVING q >= 2`).bind(addDays(last, -6)).all()).results;
   const out = [];
   for (const r of rows) {
     const avg = r.a / r.q / (1 + ctx.tax);
