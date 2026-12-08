@@ -111,19 +111,8 @@ export function LineChart({ data, height = 200, money = true }: { data: { d: str
   const y = (v: number) => H - padY - (v / max) * (H - padY * 2);
   const pts = pts0.map((d) => [x(d.i), y(d.amount)] as const);
   const n = pts.length;
-  const dx = pts.slice(1).map((p, i) => p[0] - pts[i][0]);
-  const sl = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / dx[i]);
-  const m = pts.map((_, i) => (i === 0 ? sl[0] : i === n - 1 ? sl[n - 2] : sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2));
-  for (let i = 0; i < n - 1; i++) {
-    if (sl[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
-    const a = m[i] / sl[i], b = m[i + 1] / sl[i], t = a * a + b * b;
-    if (t > 9) { const k = 3 / Math.sqrt(t); m[i] = k * a * sl[i]; m[i + 1] = k * b * sl[i]; }
-  }
-  let path = `M${pts[0][0]},${pts[0][1]}`;
-  for (let i = 0; i < n - 1; i++) {
-    const h3 = dx[i] / 3;
-    path += ` C${pts[i][0] + h3},${pts[i][1] + m[i] * h3} ${pts[i + 1][0] - h3},${pts[i + 1][1] - m[i + 1] * h3} ${pts[i + 1][0]},${pts[i + 1][1]}`;
-  }
+  // Straight lines from day to day: each point is a real day's total, nothing in between is made up.
+  const path = pts.map((p, i) => `${i ? "L" : "M"}${p[0]},${p[1]}`).join(" ");
   const h = hover != null ? data[hover] : null;
   const ticks = [0, Math.floor((data.length - 1) / 2), data.length - 1];
   return (
@@ -145,12 +134,16 @@ export function LineChart({ data, height = 200, money = true }: { data: { d: str
           </linearGradient>
         </defs>
         <path d={`${path} L${pts[n - 1][0]},${H} L${pts[0][0]},${H} Z`} fill={`url(#${gid})`} />
-        <path d={path} fill="none" stroke="#F2620F" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={path} fill="none" stroke="#F2620F" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="miter" strokeLinecap="butt" />
         {data.map((d, i) => (
           <rect key={d.d} x={x(i) - W / data.length / 2} y={0} width={W / data.length} height={H} fill="transparent" onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)} />
         ))}
         {hover != null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={H} stroke="#F2620F" strokeOpacity={0.35} vectorEffect="non-scaling-stroke" />}
       </svg>
+      {n <= 62 && pts0.map((d) => (
+        <span key={d.d} className="absolute w-[7px] h-[7px] rounded-full bg-white dark:bg-[#141519] border-[1.5px] border-accent -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+          style={{ left: `${(x(d.i) / W) * 100}%`, top: 24 + y(d.amount) }} />
+      ))}
       {hover != null && data[hover].has !== false && (
         <span className="absolute w-2.5 h-2.5 rounded-full bg-white border-2 border-accent -translate-x-1/2 -translate-y-1/2 pointer-events-none"
           style={{ left: `${(x(hover) / W) * 100}%`, top: 24 + y(data[hover].amount) }} />
